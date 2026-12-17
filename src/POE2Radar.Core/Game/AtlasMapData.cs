@@ -18,8 +18,7 @@ namespace POE2Radar.Core.Game;
 /// ids, so the id key is only used during load).</para>
 ///
 /// <para>Loaded once; read-only. Unmapped ids degrade gracefully (the live name still shows). Mirrors
-/// <see cref="ZoneGuide"/> / <see cref="EntityNameResolver"/>. The <c>translates</c> blocks are imported
-/// but unused for now (English-only) so localization stays a future drop-in.</para>
+/// <see cref="ZoneGuide"/> / <see cref="EntityNameResolver"/>. Translations are exposed separately from the original matching keys.</para>
 /// </summary>
 public sealed class AtlasMapData
 {
@@ -33,6 +32,24 @@ public sealed class AtlasMapData
     private readonly Dictionary<string, MapMeta> _maps = new(StringComparer.OrdinalIgnoreCase);    // MapId → meta
     private readonly Dictionary<string, string> _contentDesc = new(StringComparer.OrdinalIgnoreCase); // content name → effect text
     private readonly Dictionary<string, string> _contentIcon = new(StringComparer.OrdinalIgnoreCase); // content name → icon basename
+
+    private readonly Dictionary<string, string> _traditionalChinese = new();
+    public IReadOnlyDictionary<string, string> TraditionalChinese => _traditionalChinese;
+
+    private void ReadTranslation(JsonElement entry)
+    {
+        if (!entry.TryGetProperty("translates", out var translations) || translations.ValueKind != JsonValueKind.Object ||
+            !translations.TryGetProperty("traditional chinese", out var zh)) return;
+        // Map names are strings; content rows also include a translated description.
+        if (zh.ValueKind == JsonValueKind.String)
+            _traditionalChinese.TryAdd(Str(entry, "name"), zh.GetString() ?? "");
+        else if (zh.ValueKind == JsonValueKind.Object)
+        {
+            _traditionalChinese.TryAdd(Str(entry, "name"), Str(zh, "name"));
+            if (Str(entry, "desc") is { Length: > 0 } desc)
+                _traditionalChinese.TryAdd(desc, Str(zh, "desc"));
+        }
+    }
 
     private static readonly string[] NoTags = Array.Empty<string>();
 
@@ -77,6 +94,7 @@ public sealed class AtlasMapData
                     foreach (var prop in doc.RootElement.EnumerateObject())
                     {
                         var v = prop.Value;
+                        data.ReadTranslation(v);
                         IReadOnlyList<string> tags = NoTags;
                         if (v.TryGetProperty("tags", out var ta) && ta.ValueKind == JsonValueKind.Array)
                         {
@@ -101,6 +119,7 @@ public sealed class AtlasMapData
                     foreach (var prop in doc.RootElement.EnumerateObject())
                     {
                         var v = prop.Value;
+                        data.ReadTranslation(v);
                         var name = Str(v, "name");
                         if (name.Length == 0) continue;
                         var icon = Str(v, "icon");

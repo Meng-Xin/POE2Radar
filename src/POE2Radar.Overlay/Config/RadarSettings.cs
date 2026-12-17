@@ -10,6 +10,16 @@ namespace POE2Radar.Overlay.Config;
 /// </summary>
 public sealed class RadarSettings
 {
+    // Written by the dashboard and read by the render and world threads.
+    private volatile string _language = "zh-CN";
+    public string Language
+    {
+        get => _language;
+        set => _language = value == "en" ? "en" : "zh-CN";
+    }
+
+    [JsonIgnore] public bool Chinese => Language == "zh-CN";
+
     // ── Feature flags (reserved for later phases; no behavior wired yet). ──
     public bool HideJunk { get; set; } = false;
     public bool ShowPath { get; set; } = false;

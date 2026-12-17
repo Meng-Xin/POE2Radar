@@ -86,6 +86,12 @@ public sealed partial class Poe2Live
 
     public readonly record struct MapUi(bool IsVisible, float ShiftX, float ShiftY, float Zoom);
 
+    /// <summary>Live corner/minimap projection. <see cref="CenterX"/>/<see cref="CenterY"/> are in
+    /// overlay-client coordinates on the player's blip value read from the map UI element's own
+    /// rectangle + Shift/DefaultShift; Left/Top/Width/Height are the panel bounds to clip to.</summary>
+    public readonly record struct CornerMapUi(bool IsVisible, float Zoom, float CenterX, float CenterY,
+        float Left, float Top, float Width, float Height);
+
     /// <summary>A static tile-based landmark: a notable terrain feature and its grid centroid.
     /// <paramref name="CuratedName"/> is an optional curated friendly label (null when none matches);
     /// <paramref name="Name"/> is the derived-from-path fallback.</summary>
@@ -129,7 +135,7 @@ public sealed partial class Poe2Live
 
     private nint ResolveLocalPlayer(nint area)
     {
-        if (!_reader.TryReadStruct<StdVector>(area + Poe2.AreaInstance.LocalPlayers, out var players) ||
+        if (!_reader.TryReadStruct<StdVector>(area + GameLayout.AreaLocalPlayers, out var players) ||
             players.First == 0 || players.End < players.Last)
             return 0;
         var bytes = (long)players.Last - (long)players.First;
@@ -149,7 +155,7 @@ public sealed partial class Poe2Live
     /// </summary>
     public uint AreaHash(nint areaInstance)
     {
-        return _reader.TryReadStruct<ulong>(areaInstance + Poe2.AreaInstance.InstanceSequence, out var sequence)
+        return _reader.TryReadStruct<ulong>(areaInstance + GameLayout.AreaInstanceSequence, out var sequence)
             ? unchecked((uint)sequence + 1)
             : 0;
     }
@@ -193,7 +199,7 @@ public sealed partial class Poe2Live
     public string LeagueName(nint areaInstance)
     {
         if (areaInstance == _leagueFor) return _league;
-        var serverData = Ptr(areaInstance + Poe2.AreaInstance.ServerDataPtr);
+        var serverData = Ptr(areaInstance + GameLayout.AreaServerDataPtr);
         _league = serverData == 0 ? "" : ReadStdWString(serverData + Poe2.ServerData.League);
         if (_league.Length != 0) _leagueFor = areaInstance;
         return _league;
@@ -929,6 +935,7 @@ public sealed partial class Poe2Live
     }
 
     private readonly List<nint> _mapEls = new();
+    private readonly List<nint> _cornerMapEls = new();
     private readonly HashSet<nint> _everHidden = new();  // elements observed with visible-bit clear
     private readonly HashSet<nint> _everVisible = new(); // elements observed with visible-bit set
     private nint _mapCacheKey = -1;
@@ -938,12 +945,13 @@ public sealed partial class Poe2Live
     /// observed both visible and hidden is currently visible. Read its live projection fields, or
     /// use the first map element and visible-element count until a toggle has been observed.
     /// </summary>
-    public MapUi ReadMap(nint inGameState, nint areaInstance)
+    private void EnsureMapCache(nint inGameState, nint areaInstance)
     {
         if (areaInstance != _mapCacheKey)
         {
             _mapCacheKey = areaInstance;
             _mapEls.Clear();
+            _cornerMapEls.Clear();
             _everHidden.Clear();
             _everVisible.Clear();
             _retryMapRootsAt = 0;
@@ -953,6 +961,11 @@ public sealed partial class Poe2Live
             _retryMapRootsAt = Environment.TickCount64 + 2000;
             DiscoverMapElements(inGameState);
         }
+    }
+
+    public MapUi ReadMap(nint inGameState, nint areaInstance)
+    {
+        EnsureMapCache(inGameState, areaInstance);
 
         var visibleCount = 0;
         var any = false; MapUi anyUi = default;
@@ -975,6 +988,7 @@ public sealed partial class Poe2Live
         if (!any)
         {
             _mapEls.Clear();
+            _cornerMapEls.Clear();
             _everHidden.Clear();
             _everVisible.Clear();
             return default;
@@ -986,8 +1000,32 @@ public sealed partial class Poe2Live
         return projection with { IsVisible = sawToggler ? togglerVisible : visibleCount >= 2 };
     }
 
+    /// <summary>Read the always-on corner map (the small player-centred map shown while the big
+    /// overlay is closed) and project its player blip to the overlay client area. Its map-class
+    /// vtable is shared with the large-map elements, so it is discovered alongside them; unlike the
+    /// big map its DefaultShift is (0,0) instead of (0,-20), which is why the old filter missed it.</summary>
+    public CornerMapUi ReadCornerMap(nint inGameState, nint areaInstance, float windowWidth, float windowHeight)
+    {
+        EnsureMapCache(inGameState, areaInstance);
+        foreach (var el in _cornerMapEls)
+        {
+            if (!IsEffectivelyVisible(el)) continue;
+            if (!TryReadMapElementFields(el, out _, out var shiftX, out var shiftY, out var zoom)) continue;
+            if (!TryUiElementRect(el, windowWidth, windowHeight, out var x, out var y, out var w, out var h)) continue;
+            if (!float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(w) || !float.IsFinite(h) || w < 16f || h < 16f) continue;
+            _reader.TryReadStruct<float>(el + Poe2.MapUiElement.DefaultShift, out var dsx);
+            _reader.TryReadStruct<float>(el + Poe2.MapUiElement.DefaultShift + 4, out var dsy);
+            var cx = x + w * 0.5f + shiftX + dsx;
+            var cy = y + h * 0.5f + shiftY + dsy;
+            if (!float.IsFinite(cx) || !float.IsFinite(cy)) continue;
+            return new CornerMapUi(true, zoom, cx, cy, x, y, w, h);
+        }
+        return default;
+    }
+
     private void DiscoverMapElements(nint inGameState)
     {
+        _cornerMapEls.Clear();
         MapRootOffset = Poe2.InGameState.UiRoot;
         ScanMapTree(Ptr(inGameState + MapRootOffset), 30000);
         if (_mapEls.Count != 0) return;
@@ -1006,6 +1044,7 @@ public sealed partial class Poe2Live
                 return;
             }
             _mapEls.Clear();
+            _cornerMapEls.Clear();
         }
     }
 
@@ -1014,6 +1053,7 @@ public sealed partial class Poe2Live
         if (uiRoot == 0) return;
         var queue = new Queue<nint>(); queue.Enqueue(uiRoot);
         var visited = new HashSet<nint>();
+        var mapClassElements = new List<(nint Element, nint Vtable)>();
         var body = new byte[Poe2.MapUiElement.Zoom + 8];
         while (queue.Count > 0 && visited.Count < limit)
         {
@@ -1029,11 +1069,23 @@ public sealed partial class Poe2Live
             }
 
             if (_reader.TryReadBytes(el, body) < body.Length) continue;
+            mapClassElements.Add((el, (nint)BitConverter.ToInt64(body, 0)));
             if (BitConverter.ToSingle(body, Poe2.MapUiElement.DefaultShift) != 0f) continue;
             if (BitConverter.ToSingle(body, Poe2.MapUiElement.DefaultShift + 4) != -20f) continue;
             var zoom = BitConverter.ToSingle(body, Poe2.MapUiElement.Zoom);
             if (!float.IsFinite(zoom) || zoom is <= 0.05f or >= 8f) continue;
             _mapEls.Add(el);
+        }
+
+        _cornerMapEls.Clear();
+        if (_mapEls.Count == 0 || !_reader.TryReadStruct<nint>(_mapEls[0], out var mapVtable)) return;
+        // The corner map is an instance of the same map UI class, but its DefaultShift is (0,0),
+        // so the large-map signature above never matched it. Resolve it by the class vtable that
+        // was just discovered from a large-map element (vtable addresses are process-local).
+        foreach (var (el, vtable) in mapClassElements)
+        {
+            if (vtable != mapVtable || _mapEls.Contains(el)) continue;
+            _cornerMapEls.Add(el);
         }
     }
 
@@ -1041,11 +1093,32 @@ public sealed partial class Poe2Live
     {
         visible = false; shiftX = shiftY = zoom = 0;
         if (!_reader.TryReadStruct<float>(el + Poe2.MapUiElement.DefaultShift + 4, out var dsy) || dsy != -20f) return false;
+        return TryReadMapElementFields(el, out visible, out shiftX, out shiftY, out zoom);
+    }
+
+    private bool TryReadMapElementFields(nint el, out bool visible, out float shiftX, out float shiftY, out float zoom)
+    {
+        visible = false; shiftX = shiftY = zoom = 0;
         _reader.TryReadStruct<float>(el + Poe2.MapUiElement.Shift, out shiftX);
         _reader.TryReadStruct<float>(el + Poe2.MapUiElement.Shift + 4, out shiftY);
         if (!_reader.TryReadStruct<float>(el + Poe2.MapUiElement.Zoom, out zoom)
             || !float.IsFinite(zoom) || zoom is <= 0.05f or >= 8f) return false;
         visible = IsVisible(el);
+        return true;
+    }
+
+    /// <summary>An element is shown only when its own visible bit and every ancestor's are set.</summary>
+    private bool IsEffectivelyVisible(nint element)
+    {
+        var el = element;
+        for (var i = 0; i < 32 && el != 0; i++)
+        {
+            if (!_reader.TryReadStruct<uint>(el + Poe2.UiElement.Flags, out var flags)) return false;
+            if ((flags & (1u << Poe2.UiElement.FlagVisibleBit)) == 0) return false;
+            var parent = Ptr(el + Poe2.UiElement.Parent);
+            if (parent == 0 || parent == el) break;
+            el = parent;
+        }
         return true;
     }
 

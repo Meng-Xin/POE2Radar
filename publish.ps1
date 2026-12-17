@@ -18,8 +18,11 @@ dotnet publish "$root/src/POE2Radar.Overlay/POE2Radar.Overlay.csproj" `
 # Belt-and-suspenders: never ship .pdb (they embed the build path / dev username).
 Remove-Item "$root/publish/*.pdb" -Force -ErrorAction SilentlyContinue
 
-Copy-Item "$root/README.md", "$root/LICENSE" "$root/publish/" -Force
+Copy-Item "$root/README.md", "$root/LICENSE", "$root/Start-POE2Radar.cmd", "$root/Start-POE2Radar-CN.cmd" "$root/publish/" -Force
+New-Item -ItemType Directory -Force -Path "$root/publish/tools/cn_driver" | Out-Null
+Copy-Item "$root/tools/cn_bootstrap.py" "$root/publish/tools/" -Force
+Copy-Item "$root/tools/cn_driver/ThrottleStop_signed.sys", "$root/tools/cn_driver/minidrv.sys" "$root/publish/tools/cn_driver/" -Force
 $zip = "$root/POE2Radar-$Version-win-x64.zip"
-$releaseFiles = @('POE2Radar.Overlay.exe', 'README.md', 'LICENSE') | ForEach-Object { Join-Path "$root/publish" $_ }
+$releaseFiles = @('POE2Radar.Overlay.exe', 'README.md', 'LICENSE', 'Start-POE2Radar.cmd', 'Start-POE2Radar-CN.cmd', 'tools') | ForEach-Object { Join-Path "$root/publish" $_ }
 Compress-Archive -LiteralPath $releaseFiles -DestinationPath $zip -Force
 Write-Host "Built: $zip"

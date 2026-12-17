@@ -14,6 +14,9 @@ quality-of-life feature.
 
 - **Map overlay** — when the in-game map is open, draws the walkable-terrain mask + entity dots,
   projected player-centered onto the game's map.
+- **Corner-map guidance route** — when the corner map (top-right minimap) is shown with the big map
+  closed, the selected navigation target's A* guidance route is also drawn on the minimap, clipped
+  to its panel. Only the route is drawn there; terrain, entity dots and labels stay big-map-only.
 - **Entity radar** — alive enemies (red), NPCs, chests, area transitions, other players, and
   **POIs** (anything the game flags with a minimap icon) shown with a ring. Optional world-space
   **HP bars** over monsters.
@@ -44,6 +47,61 @@ quality-of-life feature.
   display + icon styling, monster HP bars, atlas tracking, loot-value pricing/league, monster-mod
   rules, auto-flask tuning). Served same-origin only; setting/navigation writes are loopback-gated.
   Read endpoints: `GET /state`, `/entities`, `/landmarks`, `/api/icons`.
+
+## 界面语言 / Language
+
+默认使用简体中文。按 **F12** 打开控制面板，点击右上角的 **English / 简体中文** 切换语言。
+控制面板重新加载后回到当前标签页，覆盖层同步切换。也可以在启动前编辑
+`config/radar_settings.json`，将 `language` 设为 `"zh-CN"` 或 `"en"`。
+
+地标和异界地图支持中英文搜索。元数据、词缀 ID、地块路径和地图配色分组中的地图名称
+仍使用原始匹配值。翻译只作用于显示，未收录的名称显示原文。译名与区域提示为社区参考，
+并非官方本地化，也不改变游戏客户端语言或数据读取方式。
+
+Simplified Chinese is the default. Press **F12** and select **English** in the dashboard header
+to switch the dashboard and overlay. The choice is saved in `config/radar_settings.json`.
+Matching keys and exported data keep their original values.
+
+## 国服客户端（WeGame / ACE）支持
+
+国服 `流放之路：降临`（`PathOfExile_x64.exe`，在 1.0.0.130 上验证）由 ACE 保护，
+普通的 `OpenProcess(PROCESS_VM_READ)` 会被拒绝。当前分支增加了内存读取回退与国服字段布局：
+
+- `ProcessHandle` 在正常进程读取失败时回退到已加载的 `\\.\MiniDrv` 内核读取设备；
+  查询句柄使用 `PROCESS_QUERY_LIMITED_INFORMATION`，`VirtualQueryEx` / VAD 枚举继续可用。
+- 检测到 WeGame/rail_apps 客户端时自动切换 `GameLayout` 国服布局；也可用 `--cn` 强制。
+- 国服 `AreaInstance` 从 `ServerData/LocalPlayers` 开始的字段整体比国际服偏移 `+0x18`：
+  `ServerData 0x5E0`、`LocalPlayers 0x5E8`、`AwakeEntities 0x768`、
+  `SleepingEntities 0x778`、`InstanceSequence 0x8F8`、`TerrainMetadata 0x958`。
+  `AreaInfo`、实体/组件、地形内部布局、地图 UI 元素偏移与 1.0 国际服一致。
+- AOB 扫描同时接受主模块为 `MEM_IMAGE` 或 `MEM_MAPPED` 的可执行页（国服主模块是
+  `MEM_MAPPED`）。
+- 右上角小地图显示时，overlay 会在小地图面板内**只绘制当前选中目标的自动寻路指引路线**；
+  大地图打开时仍绘制完整雷达（地形、实体、地标和路线）。
+- 已用 `POE2Radar.Research --smoke` 与 `--chain` 在国服客户端验证区域、地形、实体、
+  本地玩家和地图 UI；overlay 日志显示 `内存读取：MiniDrv（国服布局）`，并能在游戏内
+  绘制地图轮廓、地标和实体点。
+
+### 启动国服雷达
+
+1. 进入游戏区域（不要在登录或选角界面），让角色可移动。
+2. 为了读取 ACE 保护的进程，MiniDrv 必须已加载。重启后请在项目根目录或解压目录
+   **以管理员身份运行 `Start-POE2Radar-CN.cmd`**：
+   - 脚本会自动提升权限并调用 `tools/cn_bootstrap.py`；
+   - 加载签名的 ThrottleStop 驱动（临时服务 `TSDrv3`），通过 Superfetch PFN 找到
+     `ci.dll!g_CiOptions` 的物理页，临时把 `0x6` 写成 `0x0`；
+   - 加载 `MiniDrv` 后立即恢复 `g_CiOptions=0x6`，随后启动
+     `POE2Radar.Overlay.exe --cn`；
+   - 雷达退出时停止并删除脚本自己创建的服务。
+3. 已有 `\\.\MiniDrv` 设备时也可以直接以管理员身份运行：
+
+   ```powershell
+   POE2Radar.Overlay.exe --cn
+   ```
+
+`tools/cn_driver/` 中的驱动文件与 `tools/cn_bootstrap.py` 仅用于本机国服内存后端；
+需要 Python 3（`capstone` 可选，缺失时使用已验证的 Windows 10 19045 `ci.dll` 偏移）。
+若你的系统更新后 `ci.dll` 布局变化，脚本会拒绝修改而不是盲写。
 
 ## Download (no build required)
 

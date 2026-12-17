@@ -10,7 +10,14 @@ namespace POE2Radar.Overlay.Web;
 /// </summary>
 internal static class DashboardHtml
 {
-    public const string Page = """
+    private static readonly Lazy<string> ChinesePage = new(() => Template
+        .Replace("<html lang=\"en\">", "<html lang=\"zh-CN\">")
+        .Replace("POE2Radar — Console", "POE2Radar — 控制面板")
+        .Replace("/*dictionary*/null", UiText.DashboardJson()));
+
+    public static string Page(bool chinese) => chinese ? ChinesePage.Value : Template;
+
+    private const string Template = """
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -340,6 +347,17 @@ internal static class DashboardHtml
   .navrow.sel .navname{color:var(--gold-bright)}
   .navtag{font-size:9px; letter-spacing:.12em; text-transform:uppercase; color:var(--ink-faint); border:1px solid var(--line-soft); border-radius:10px; padding:2px 8px; flex:none}
   .navdist{font-family:"Cinzel","Georgia",serif; color:var(--ink-dim); font-size:13px; min-width:48px; text-align:right; flex:none}
+  html:lang(zh-CN) body, html:lang(zh-CN) :is(button, input, select, textarea, .tab, h3, .sect, .area-chip, .znotes){
+    font-family:"Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+    letter-spacing:normal;
+  }
+  html:lang(zh-CN) .hint-row{line-height:1.75;font-style:normal;font-size:12px!important;color:var(--ink-dim)!important}
+  html:lang(zh-CN) .hint-row i{font-style:normal}
+  html:lang(zh-CN) :is(.znotes,.znotes .zt,.vital .vlabel,.chip,.catchip,.drsum,.drsel,.drsel select){font-size:12px;letter-spacing:normal}
+  html:lang(zh-CN) .tab{font-size:14px}
+  html:lang(zh-CN) .kv span:last-child{text-align:right;max-width:65%}
+  html:lang(zh-CN) .dr-label{background:#0c0a07;color:var(--ink);border:1px solid var(--line);padding:5px 8px}
+  #language{flex:none;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -354,6 +372,7 @@ internal static class DashboardHtml
     </div>
     <div class="hgap"></div>
     <div class="area-chip" id="areaChip">— <b>·</b></div>
+    <button type="button" id="language" class="chip" lang="zh-CN">简体中文</button>
     <div class="conn" id="conn"><span class="dot"></span><span id="connTxt">offline</span></div>
   </header>
 
@@ -721,6 +740,44 @@ internal static class DashboardHtml
 <script>
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
+// Only translate presentation text. Never rewrite data-*, input values, metadata or API keys.
+const dictionary = /*dictionary*/null;
+const zh = dictionary !== null;
+function tr(text){
+  if(!zh || !text) return text;
+  const key=text.trim().replace(/\s+/g,' ');
+  return Object.hasOwn(dictionary.labels,key) ? dictionary.labels[key] : text;
+}
+function translateUI(root){
+  if(!zh) return;
+  const walker=document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  while(walker.nextNode()){
+    const node=walker.currentNode;
+    if(node.parentElement.matches('script,style,textarea,code')) continue;
+    const translated=tr(node.data);
+    if(translated!==node.data) node.data=node.data.replace(node.data.trim(),()=>translated);
+  }
+  root.querySelectorAll('[placeholder],[title]').forEach(el=>{
+    for(const attr of ['placeholder','title'])
+      if(el.hasAttribute(attr)) el.setAttribute(attr,tr(el.getAttribute(attr)));
+  });
+}
+translateUI(document.body);
+const language=$('#language');
+if(zh){ language.lang='en'; language.textContent='English'; }
+language.onclick=async()=>{
+  language.disabled=true;
+  const next=zh?'en':'zh-CN';
+  try{
+    const res=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({language:next})});
+    if(!res.ok || (await res.json()).settings.language!==next) throw Error();
+    history.replaceState(null,'','#'+activeTab);
+    location.reload();
+  }catch(e){
+    language.disabled=false;
+    alert(zh?'切换语言失败，请重试。':'Could not switch language. Please retry.');
+  }
+};
 let state=null, zone=null;
 let activeTab='filters';
 let atlasData=null, atlasView='region', atlasSel=new Set(), atlasHl=null, atlasNav=null, atlasArrow=null, atlasHlSelOnly=false, atlasGroup='all';
@@ -739,7 +796,7 @@ $$('.tab').forEach(t=>t.onclick=()=>{
 
 /* ── polling (left rail vitals/zone/census) ── */
 async function getJSON(u){ const r=await fetch(u,{cache:'no-store'}); if(!r.ok) throw 0; return r.json(); }
-function setConn(live){ $('#conn').classList.toggle('live',live); $('#connTxt').textContent = live?'live':'offline'; }
+function setConn(live){ $('#conn').classList.toggle('live',live); $('#connTxt').textContent = tr(live?'live':'offline'); }
 
 async function tick(){
   try{
@@ -822,11 +879,11 @@ async function pollPrices(){
   try{
     const p = await getJSON('/api/prices');
     const st = $('#priceStatus'); const lg = $('#giLeague');
-    if(lg && p.league) lg.placeholder = p.league + ' (auto)';
+    if(lg && p.league) lg.placeholder = p.league + (zh?'（自动）':' (auto)');
     if(st){
       st.textContent = p.loaded
-        ? `${p.league||'?'} — ${p.count||0} items loaded`
-        : (p.status||'loading…');
+        ? (zh ? `${p.league||'?'} — 已载入 ${p.count||0} 件物品` : `${p.league||'?'} — ${p.count||0} items loaded`)
+        : (zh ? tr(p.status||'loading…').replace(/^fetch failed:/,'获取失败：').replace(/^cache load failed:/,'缓存读取失败：') : p.status||'loading…');
       st.style.color = p.loaded ? 'var(--good, #3ddc97)' : 'var(--ink-dim)';
     }
   }catch(e){}
@@ -915,13 +972,13 @@ function iconSvg(name,color){
 function pickerHtml(name,color){
   const d=iconDef(name), nm=d?d.name:(name||'Circle');
   return `<span class="iconpick" data-val="${esc(nm)}"><span class="ipreview" style="color:${color||'var(--ink)'}">`
-    + iconSvg(nm,color) + `</span><span class="ipname">${esc(nm)}</span><span class="ipcar">▼</span></span>`;
+    + iconSvg(nm,color) + `</span><span class="ipname">${esc(tr(nm))}</span><span class="ipcar">▼</span></span>`;
 }
 function refreshPicker(pk,name,color){
   const d=iconDef(name), nm=d?d.name:(name||'Circle');
   pk.dataset.val=nm;
   const pv=pk.querySelector('.ipreview'); pv.style.color=color||'var(--ink)'; pv.innerHTML=iconSvg(nm,color);
-  pk.querySelector('.ipname').textContent=nm;
+  pk.querySelector('.ipname').textContent=tr(nm);
 }
 let _iconPop=null;
 function ensureIconPop(){
@@ -936,7 +993,7 @@ function openIconPicker(anchor,current,cb){
   const pop=ensureIconPop();
   pop.innerHTML='<div class="ipop-grid">'+ICONS.map(d=>
     `<div class="ipop-cell${d.name.toLowerCase()===(current||'').toLowerCase()?' sel':''}" data-n="${esc(d.name)}" title="${esc(d.name)}">`
-    + iconSvg(d.name) + `<span class="cn">${esc(d.name)}</span></div>`).join('')+'</div>';
+    + iconSvg(d.name) + `<span class="cn">${esc(tr(d.name))}</span></div>`).join('')+'</div>';
   pop.querySelectorAll('.ipop-cell').forEach(c=>c.onclick=()=>{ pop.classList.remove('open'); cb(c.dataset.n); });
   pop.classList.add('open');
   const r=anchor.getBoundingClientRect(), pw=pop.offsetWidth, ph=pop.offsetHeight;
@@ -1077,14 +1134,14 @@ const DR_SELECTS=[['rarity','Rarity',['Normal','Magic','Rare','Unique']],['react
 async function saveDrules(){ try{ await fetch('/api/display-rules',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rules:drules})}); flashF(); }catch(e){} }
 async function loadDrules(){ try{ const r=await getJSON('/api/display-rules'); drules=r.rules||[]; }catch(e){ drules=[]; } renderDrules(); }
 function drSel(f,l,o,cur){ return `<label class="drsel">${l}<select class="dr-cond" data-f="${f}"><option value=""${!cur?' selected':''}>any</option>`
-  +o.map(x=>`<option${cur===x?' selected':''}>${x}</option>`).join('')+`</select></label>`; }
+  +o.map(x=>`<option value="${x}"${cur===x?' selected':''}>${x}</option>`).join('')+`</select></label>`; }
 /* Concise matcher→action summary shown on the collapsed row so the list stays scannable. */
 function drSummary(r){
   const p=[];
-  p.push((r.categories&&r.categories.length)?r.categories.join('/'):'any type');
+  p.push((r.categories&&r.categories.length)?r.categories.map(tr).join('/'):tr('any type'));
   if(r.match&&r.match.length) p.push('“'+r.match.join(', ')+'”');
-  if(r.mods&&r.mods.length) p.push('mods: '+r.mods.join(', '));
-  ['rarity','reaction','life','chest','poi','encounter'].forEach(f=>{ if(r[f]) p.push(r[f]); });
+  if(r.mods&&r.mods.length) p.push((zh?'词缀：':'mods: ')+r.mods.join(', '));
+  ['rarity','reaction','life','chest','poi','encounter'].forEach(f=>{ if(r[f]) p.push(tr(r[f])); });
   return esc(p.join(' · '));
 }
 function drRow(r,i){
@@ -1092,7 +1149,7 @@ function drRow(r,i){
   const badges=(r.hide?'<span class="drbadge hide">hide</span>':'')
     +(r.navigable?'<span class="drbadge">path</span>':'');
   const body=open?`<div class="drbody">
-      <div class="top"><input class="mname dr-name" value="${esc(r.name)}" placeholder="rule name"></div>
+      <div class="top"><input class="mname dr-name" value="${esc(r.name)}" title="${esc(tr(r.name||''))}" placeholder="rule name"></div>
       <input class="matchin dr-match" placeholder="match: metadata terms, comma-separated (blank = any)" value="${esc((r.match||[]).join(', '))}">
       <input class="matchin dr-mods" list="modVocab" placeholder="monster mods: aura/buff terms, comma-separated (e.g. Aura, ManaSiphon) — blank = any" value="${esc((r.mods||[]).join(', '))}">
       <div class="mcats"><span class="mcats-lbl">Type</span>${DR_CATS.map(c=>
@@ -1125,6 +1182,7 @@ function drRow(r,i){
 function renderDrules(){
   const host=$('#drList'); if(!host) return;
   host.innerHTML = drules.length ? drules.map(drRow).join('') : '<div class="row"><div class="rl hint-row">No display rules yet. Add one below.</div></div>';
+  translateUI(host);
   $$('#drList .drrow').forEach(row=>{
     const i=+row.dataset.i, r=drules[i]; if(!r) return;
     const save=saveDrules;
@@ -1150,7 +1208,7 @@ function renderDrules(){
     row.querySelector('.dr-nav').onchange=e=>{ r.navigable=e.target.checked; save(); };
   });
 }
-$('#drAdd')?.addEventListener('click',()=>{ drules.push({enabled:true,name:'New rule',categories:[],match:[],shape:'Circle',color:'#ffd926',opacity:1,size:4,_open:true}); renderDrules(); saveDrules(); });
+$('#drAdd')?.addEventListener('click',()=>{ drules.push({enabled:true,name:tr('New rule'),categories:[],match:[],shape:'Circle',color:'#ffd926',opacity:1,size:4,_open:true}); renderDrules(); saveDrules(); });
 
 /* ── Add-rule picker: browse the area's live ENTITIES + terrain TILE names + monster MODS, filter,
    click to seed a rule (entity → entity rule by category; tile → Tile rule; mod → Monster rule whose
@@ -1169,6 +1227,7 @@ function ensurePick(){
     <div class="picklist" id="pickList"></div>
     <div class="pickfoot">Click a target to add a rule for it (opens expanded to refine). Entities seed an entity rule; tiles seed a Tile rule; mods seed a Monster rule matching that affix.</div>
   </div>`;
+  translateUI(_pickEl);
   document.body.appendChild(_pickEl);
   _pickEl.querySelector('.pickclose').onclick=()=>_pickEl.classList.remove('open');
   _pickEl.onclick=e=>{ if(e.target===_pickEl) _pickEl.classList.remove('open'); };
@@ -1180,7 +1239,7 @@ async function openPicker(){
   const pop=ensurePick(); pop.classList.add('open');
   _pickQ=''; _pickKind='all';
   pop.querySelector('#pickSearch').value=''; pop.querySelectorAll('.pickkinds .chip').forEach((x,j)=>x.classList.toggle('on',j===0));
-  $('#pickList').innerHTML='<div class="pickempty">Loading…</div>';
+  $('#pickList').innerHTML='<div class="pickempty">'+tr('Loading…')+'</div>';
   try{ _pickEnts=await getJSON('/entities?limit=1000')||[]; }catch(_){ _pickEnts=[]; }
   try{ const t=await getJSON('/api/tiles'); _pickTiles=(t&&t.tiles)||[]; }catch(_){ _pickTiles=[]; }
   renderPick(); pop.querySelector('#pickSearch').focus();
@@ -1193,7 +1252,7 @@ function pickMods(){
   _pickEnts.forEach(e=>{ (e.mods||[]).forEach(m=>{ if(!m)return; let v=map.get(m); if(!v){v={count:0,names:new Set()}; map.set(m,v);} v.count++; const nm=e.name||lastSeg(e.metadata); if(nm) v.names.add(nm); }); });
   return [...map.entries()].sort((a,b)=>b[1].count-a[1].count).map(([m,v])=>({
     kind:'mod', cat:'Mod', name:m, modId:m, count:v.count,
-    sub:[...v.names].slice(0,4).join(', ')||'monster affix',
+    sub:[...v.names].slice(0,4).join(', ')||tr('monster affix'),
   }));
 }
 function pickItems(){
@@ -1201,7 +1260,7 @@ function pickItems(){
   if(_pickKind==='all'||_pickKind==='entity'){
     const seen=new Set();
     _pickEnts.forEach(e=>{ const k=e.category+'|'+e.metadata; if(seen.has(k))return; seen.add(k);
-      if(q && !((e.metadata||'').toLowerCase().includes(q)||(e.name||'').toLowerCase().includes(q)||(e.category||'').toLowerCase().includes(q)))return;
+      if(q && !((e.metadata||'').toLowerCase().includes(q)||(e.name||'').toLowerCase().includes(q)||(e.category||'').toLowerCase().includes(q)||tr(e.category||'').includes(q)||tr(e.name||'').includes(q)))return;
       out.push({kind:'entity',cat:e.category,name:e.name||lastSeg(e.metadata),sub:e.metadata,rarity:e.rarity}); });
   }
   if(_pickKind==='all'||_pickKind==='tile'){
@@ -1215,10 +1274,11 @@ function pickItems(){
 function renderPick(){
   const items=pickItems(), list=$('#pickList');
   list.innerHTML = items.length ? items.slice(0,600).map((it,i)=>
-    `<div class="pickrow" data-i="${i}"><span class="pickbadge ${it.kind}">${it.kind==='tile'?'TILE':it.kind==='mod'?'MOD':esc(it.cat)}</span>`
-    +`<span class="picknm">${esc(it.name)}</span><span class="picksub">${esc(it.sub)}</span>`
+    `<div class="pickrow" data-i="${i}"><span class="pickbadge ${it.kind}">${it.kind==='tile'?tr('TILE'):it.kind==='mod'?tr('MOD'):esc(tr(it.cat))}</span>`
+    +`<span class="picknm">${esc(tr(it.name))}</span><span class="picksub">${esc(it.sub)}</span>`
     +(it.kind==='mod'?`<span class="pickcount">×${it.count}</span>`:'')
-    +(it.rarity&&it.rarity!=='NonMonster'?`<span class="pickrar">${esc(it.rarity)}</span>`:'')+`</div>`).join('')
+    +(it.rarity&&it.rarity!=='NonMonster'?`<span class="pickrar">${esc(tr(it.rarity))}</span>`:'')+`</div>`).join('')
+    : zh ? `<div class="pickempty">没有匹配项${(_pickEnts.length+_pickTiles.length===0)?'，请确认已进入游戏':''}。</div>`
     : `<div class="pickempty">No matches${(_pickEnts.length+_pickTiles.length===0)?' — are you in game?':''}.</div>`;
   $$('#pickList .pickrow').forEach(row=>row.onclick=()=>pickItem(items[+row.dataset.i]));
 }
@@ -1239,7 +1299,7 @@ $('#drPick')?.addEventListener('click',openPicker);
 function renderHidden(){
   $('#hideList').innerHTML = hidden.length ? hidden.map(p=>
     `<span class="chip on" data-p="${esc(p)}">${esc(p)} <b style="margin-left:5px;cursor:pointer">&#10005;</b></span>`).join('')
-    : '<span style="color:var(--ink-faint);font-size:11px;font-style:italic">Nothing hidden.</span>';
+    : '<span style="color:var(--ink-faint);font-size:11px;font-style:italic">'+tr('Nothing hidden.')+'</span>';
   $$('#hideList .chip').forEach(c=>c.querySelector('b').onclick=()=>{ postHidden({remove:c.dataset.p}).then(loadFilters); });
 }
 $('#hideAdd').onclick=()=>{
@@ -1265,11 +1325,11 @@ function lmRow(e){
   const badge=e.suppressed?'hidden':e.source;
   const del=e.suppressed?'Restore':(e.source==='user'?'Remove':'Hide');
   return `<div class="lmrow${e.suppressed?' sup':''}" data-area="${esc(e.area)}" data-pat="${esc(e.pattern)}">
-    <span class="lmbadge ${badge}">${badge}</span>
+    <span class="lmbadge ${badge}">${tr(badge)}</span>
     <span class="lmarea">${esc(e.area)}</span>
-    <input class="mname lmlabel" value="${esc(e.label||'')}" placeholder="${e.suppressed?'(hidden)':'label'}">
+    <input class="mname lmlabel" title="${esc(e.label||'')}" value="${esc(e.source==='baked'?tr(e.label||''):(e.label||''))}" placeholder="${tr(e.suppressed?'(hidden)':'label')}">
     <span class="lmpath" title="${esc(e.pattern)}">${esc(e.pattern)}</span>
-    <button class="delbtn lm-del">${del}</button>
+    <button class="delbtn lm-del">${tr(del)}</button>
   </div>`;
 }
 function renderLandmarks(){
@@ -1277,10 +1337,11 @@ function renderLandmarks(){
   const area=(state&&state.areaCode)||'';
   const rows=lmEntries.filter(e=>{
     if(lmAreaOnly && e.area!=='*' && e.area!==area) return false;
-    if(lmQ){ if(!((e.area+' '+e.pattern+' '+(e.label||'')).toLowerCase().includes(lmQ))) return false; }
+    if(lmQ){ if(!((e.area+' '+e.pattern+' '+(e.label||'')+' '+tr(e.label||'')).toLowerCase().includes(lmQ))) return false; }
     return true;
   });
   host.innerHTML = rows.length ? rows.map(lmRow).join('')
+    : zh ? `<div class="row"><div class="rl hint-row">${lmAreaOnly?'当前区域（'+esc(area||'—')+'）':''}暂无地标。请在下方添加${lmAreaOnly?'，或关闭「仅当前区域」':''}。</div></div>`
     : `<div class="row"><div class="rl hint-row">No curated landmarks${lmAreaOnly?' for this area ('+esc(area||'—')+')':''}. Add one below${lmAreaOnly?', or turn off &ldquo;This area only&rdquo;':''}.</div></div>`;
   $$('#lmList .lmrow').forEach(row=>{
     const area=row.dataset.area, pat=row.dataset.pat, e=lmEntries.find(x=>x.area===area&&x.pattern===pat); if(!e) return;
@@ -1308,7 +1369,7 @@ $('#lmExport')?.addEventListener('click',async()=>{
 $('#lmImport')?.addEventListener('click',()=>{
   const inp=document.createElement('input'); inp.type='file'; inp.accept='.json,application/json';
   inp.onchange=()=>{ const f=inp.files&&inp.files[0]; if(!f) return; const rd=new FileReader();
-    rd.onload=()=>{ try{ postLandmarks({import:JSON.parse(rd.result)}); }catch(_){ alert('Invalid JSON file'); } };
+    rd.onload=()=>{ try{ postLandmarks({import:JSON.parse(rd.result)}); }catch(_){ alert(tr('Invalid JSON file')); } };
     rd.readAsText(f); };
   inp.click();
 });
@@ -1328,23 +1389,24 @@ async function wireAtlasOpts(){
 function saveAtlasGroups(){ saveSetting('atlasGroups', atlasGroupsData); }
 function renderAtlasGroups(){
   const box=document.querySelector('#atlasGroups'); if(!box) return;
-  if(atlasGroupsData.length===0){ box.innerHTML='<span class="hint-row" style="opacity:.6">No groups. Maps in a group draw in its colour when tracked.</span>'; return; }
+  if(atlasGroupsData.length===0){ box.innerHTML='<span class="hint-row" style="opacity:.6">No groups. Maps in a group draw in its colour when tracked.</span>'; translateUI(box); return; }
   box.innerHTML = atlasGroupsData.map((g,i)=>
     '<div style="display:grid;grid-template-columns:130px 44px 1fr 60px;gap:8px;align-items:start;padding:5px 0;border-bottom:1px solid var(--line)">'
-    +'<input data-gi="'+i+'" data-gf="name" value="'+esc(g.name)+'" placeholder="group name" style="width:100%">'
+    +'<input data-gi="'+i+'" data-gf="name" title="'+esc(tr(g.name))+'" value="'+esc(g.name)+'" placeholder="group name" style="width:100%">'
     +'<input data-gi="'+i+'" data-gf="color" type="color" value="'+esc(g.color)+'" style="width:40px;height:28px;padding:0;border:none;background:none">'
-    +'<textarea data-gi="'+i+'" data-gf="maps" rows="2" placeholder="one map name per line" style="width:100%;resize:vertical">'+esc((g.maps||[]).join('\n'))+'</textarea>'
+    +'<textarea data-gi="'+i+'" data-gf="maps" title="'+esc(g.maps.map(tr).join('、'))+'" rows="2" placeholder="one map name per line" style="width:100%;resize:vertical">'+esc((g.maps||[]).join('\n'))+'</textarea>'
     +'<button class="chip" data-gdel="'+i+'">Delete</button></div>'
   ).join('');
+  translateUI(box);
   box.querySelectorAll('[data-gf]').forEach(el=>{
     const i=+el.dataset.gi, f=el.dataset.gf;
     el.onchange=()=>{ if(f==='maps') atlasGroupsData[i].maps=el.value.split('\n').map(x=>x.trim()).filter(Boolean); else atlasGroupsData[i][f]=el.value; saveAtlasGroups(); };
   });
   box.querySelectorAll('[data-gdel]').forEach(b=>b.onclick=()=>{ atlasGroupsData.splice(+b.dataset.gdel,1); renderAtlasGroups(); saveAtlasGroups(); });
 }
-document.querySelector('#atlasGroupAdd')?.addEventListener('click',()=>{ atlasGroupsData.push({name:'New group',color:'#E0B341',maps:[]}); renderAtlasGroups(); saveAtlasGroups(); });
+document.querySelector('#atlasGroupAdd')?.addEventListener('click',()=>{ atlasGroupsData.push({name:tr('New group'),color:'#E0B341',maps:[]}); renderAtlasGroups(); saveAtlasGroups(); });
 async function loadAtlas(){
-  $('#atlasStatus').textContent='reading…';
+  $('#atlasStatus').textContent=tr('reading…');
   if(!atlasOptsWired){ atlasOptsWired=true; wireAtlasOpts(); }
   try{ atlasData=await getJSON('/api/atlas'); }catch(e){ atlasData={located:false,note:'request failed'}; }
   renderAtlas();
@@ -1352,7 +1414,8 @@ async function loadAtlas(){
 function renderAtlas(){
   const d=atlasData; if(!d){ return; }
   const st=$('#atlasStatus'); const nd=d.nodes;
-  if(!(nd&&nd.total)) st.textContent = d.note ? 'scanning…' : 'atlas closed — open it in-game + Refresh';
+  if(!(nd&&nd.total)) st.textContent = tr(d.note ? 'scanning…' : 'atlas closed — open it in-game + Refresh');
+  else if(zh) st.textContent = `${nd.total} 个节点 · ${nd.hasContent} 个有内容 · 筛选：${d.allKinds?.length||0} 类 / ${d.allTags?.length||0} 项内容 / ${d.allMaps?.length||0} 张地图`;
   else st.textContent = nd.total+' nodes · '+nd.hasContent+' with content · '
         +(d.allKinds?.length||0)+' kind / '+(d.allTags?.length||0)+' content / '+(d.allMaps?.length||0)+' map filters';
   // Seed active rules from the overlay (once): tracked + arrow sets. Then render the filter table.
@@ -1361,7 +1424,7 @@ function renderAtlas(){
 }
 // Biome index → friendly-ish label (best-effort; index is the ground truth).
 const BIOMES=['Grass','Sand','Swamp','Forest','Snow','Stone','Volcanic','Coast','Cave','Vaal','Water','Desert','Special'];
-const biomeName=i=>(i>=0&&i<BIOMES.length)?BIOMES[i]:('biome '+i);
+const biomeName=i=>(i>=0&&i<BIOMES.length)?tr(BIOMES[i]):('biome '+i);
 
 // Highlight-rule chips: one per distinct content tag on the atlas. Click to toggle → ONLY matching maps
 // are drawn in-game. Active set is pushed to the overlay (persisted there).
@@ -1386,10 +1449,10 @@ let atlasHlSort={key:'count',dir:-1};
 function renderAtlasHighlight(d){
   const box=$('#atlasHlTable'); if(!box) return;
   let rows=atlasFilterRows(d);
-  if(rows.length===0){ box.innerHTML='<span class="hint-row" style="padding:8px;display:block">No filters yet (open the Atlas + Refresh).</span>'; updateHlCount(); return; }
+  if(rows.length===0){ box.innerHTML='<span class="hint-row" style="padding:8px;display:block">No filters yet (open the Atlas + Refresh).</span>'; translateUI(box); updateHlCount(); return; }
   if(atlasGroup!=='all') rows=rows.filter(r=>r.group===atlasGroup);
   const flt=($('#atlasHlFilter')?.value||'').trim().toLowerCase();
-  if(flt) rows=rows.filter(r=>r.title.toLowerCase().includes(flt)||r.cat.toLowerCase().includes(flt)||r.group.toLowerCase().includes(flt));
+  if(flt) rows=rows.filter(r=>r.title.toLowerCase().includes(flt)||r.cat.toLowerCase().includes(flt)||r.group.toLowerCase().includes(flt)||[r.title,r.cat,r.group].some(v=>tr(v).toLowerCase().includes(flt)));
   if(atlasHlSelOnly) rows=rows.filter(r=>{const k=r.title.toLowerCase(); return atlasHl.has(k)||atlasNav.has(k)||atlasArrow.has(k);});
   const k=atlasHlSort.key, dir=atlasHlSort.dir;
   rows.sort((a,b)=>{
@@ -1399,7 +1462,7 @@ function renderAtlasHighlight(d){
     else if(k==='trk') v=(atlasHl.has(ak)?1:0)-(atlasHl.has(bk)?1:0);
     else if(k==='nav') v=(atlasNav.has(ak)?1:0)-(atlasNav.has(bk)?1:0);
     else if(k==='arw') v=(atlasArrow.has(ak)?1:0)-(atlasArrow.has(bk)?1:0);
-    else v=(''+a[k]).localeCompare(''+b[k]);
+    else v=tr(''+a[k]).localeCompare(tr(''+b[k]));
     return v*dir || a.title.localeCompare(b.title);
   });
   const sa=key=> atlasHlSort.key===key ? (atlasHlSort.dir<0?' ▼':' ▲') : '';
@@ -1408,20 +1471,21 @@ function renderAtlasHighlight(d){
     +'<span data-sort="trk" title="Highlight: ring the map in-game (click to sort)" style="cursor:pointer">&#9745;'+sa('trk')+'</span>'
     +'<span data-sort="nav" title="Nav-to: draw a route to it (click to sort)" style="cursor:pointer">&#8674;'+sa('nav')+'</span>'
     +'<span data-sort="arw" title="Arrow: edge arrow toward it when off-screen (click to sort)" style="cursor:pointer">&#10148;'+sa('arw')+'</span>'
-    +'<span data-sort="title" style="cursor:pointer">Title'+sa('title')+'</span>'
-    +'<span data-sort="count" style="cursor:pointer;text-align:right">Count'+sa('count')+'</span>'
-    +'<span data-sort="cat" style="cursor:pointer">Category'+sa('cat')+'</span></div>';
+    +'<span data-sort="title" style="cursor:pointer">'+tr('Title')+sa('title')+'</span>'
+    +'<span data-sort="count" style="cursor:pointer;text-align:right">'+tr('Count')+sa('count')+'</span>'
+    +'<span data-sort="cat" style="cursor:pointer">'+tr('Category')+sa('cat')+'</span></div>';
   html+=rows.map(r=>{
     const key=r.title.toLowerCase(); const trk=atlasHl.has(key), nav=atlasNav.has(key), arw=atlasArrow.has(key);
     return '<div class="hlrow" data-tag="'+esc(r.title)+'" title="click row = toggle Highlight" style="'+cell+';cursor:pointer;border-bottom:1px solid var(--line)'+((trk||nav||arw)?';background:rgba(60,160,255,.14)':'')+'">'
       +'<span style="font-size:15px">'+(trk?'☑':'☐')+'</span>'
       +'<span class="hlnav" data-tag="'+esc(r.title)+'" title="toggle nav-to (route)" style="font-size:15px;cursor:pointer;color:'+(nav?'#3ddc97':'#4a525c')+'">&#8674;</span>'
       +'<span class="hlarw" data-tag="'+esc(r.title)+'" title="toggle off-screen arrow" style="font-size:15px;cursor:pointer;color:'+(arw?'#e0b341':'#4a525c')+'">➤</span>'
-      +'<span title="'+esc(r.desc||r.title)+'">'+esc(r.title)+'</span>'
+      +'<span title="'+esc((zh?r.title+' · ':'')+tr(r.desc||r.title))+'">'+esc(tr(r.title))+'</span>'
       +'<span class="amono" style="text-align:right">'+r.count+'</span>'
       +'<span>'+catBadge(r.cat)+'</span></div>';
   }).join('');
   box.innerHTML=html;
+  translateUI(box);
   $$('#atlasHlTable [data-sort]').forEach(h=>h.onclick=()=>{ const key=h.dataset.sort; if(atlasHlSort.key===key) atlasHlSort.dir*=-1; else atlasHlSort={key,dir:(key==='count'||key==='trk'||key==='nav'||key==='arw')?-1:1}; renderAtlasHighlight(d); });
   $$('#atlasHlTable .hlnav[data-tag]').forEach(a=>a.onclick=e=>{
     e.stopPropagation(); const key=a.dataset.tag.toLowerCase();
@@ -1444,12 +1508,13 @@ function renderAtlasHighlight(d){
 function updateHlCount(){
   const box=$('#atlasActive'); if(!box) return;
   const keys=new Set([...(atlasHl||[]),...(atlasNav||[]),...(atlasArrow||[])]);
-  if(keys.size===0){ box.innerHTML='<span class="hint-row" style="opacity:.6">No active rules &mdash; click a row or a Quick set.</span>'; return; }
+  if(keys.size===0){ box.innerHTML='<span class="hint-row" style="opacity:.6">No active rules &mdash; click a row or a Quick set.</span>'; translateUI(box); return; }
   // Recover original-case titles from the data.
   const titleOf={}; (atlasData?atlasFilterRows(atlasData):[]).forEach(r=>titleOf[r.title.toLowerCase()]=r.title);
   const chip=k=>{ const t=titleOf[k]||k; const marks=(atlasHl.has(k)?'<span title="Highlight">&#9745;</span>':'')+(atlasNav.has(k)?'<span style="color:#3ddc97" title="Nav">&#8674;</span>':'')+(atlasArrow.has(k)?'<span style="color:#e0b341" title="Arrow">&#10148;</span>':'');
-    return '<span class="achip" data-k="'+esc(k)+'" style="display:inline-flex;align-items:center;gap:5px;padding:3px 7px;margin:0 5px 5px 0;border:1px solid var(--line);border-radius:12px;font-size:12px;background:rgba(60,160,255,.10)">'+marks+'<b>'+esc(t)+'</b><span class="achipx" data-k="'+esc(k)+'" style="cursor:pointer;opacity:.6;font-weight:700">&times;</span></span>'; };
+    return '<span class="achip" data-k="'+esc(k)+'" style="display:inline-flex;align-items:center;gap:5px;padding:3px 7px;margin:0 5px 5px 0;border:1px solid var(--line);border-radius:12px;font-size:12px;background:rgba(60,160,255,.10)">'+marks+'<b>'+esc(tr(t))+'</b><span class="achipx" data-k="'+esc(k)+'" style="cursor:pointer;opacity:.6;font-weight:700">&times;</span></span>'; };
   box.innerHTML=[...keys].sort().map(chip).join('');
+  translateUI(box);
   $$('#atlasActive .achipx').forEach(x=>x.onclick=()=>{ const k=x.dataset.k; atlasHl.delete(k); atlasNav.delete(k); atlasArrow.delete(k); renderAtlasHighlight(atlasData); postAtlasHighlight(); });
 }
 // Push the active rules (original-case) to the overlay.
@@ -1488,7 +1553,7 @@ function renderAtlasNodes(d, f){
       || (n.map||'').toLowerCase().includes(f) || (n.hasContent&&'content'.includes(f))
       || (!n.visited&&'unvisited'.includes(f)) || ('biome '+n.biome).includes(f)
       || (n.tags||[]).some(t=>t.toLowerCase().includes(f)));   // match on map name + content names
-  if(list.length===0){ $('#atlasList').innerHTML='<div class="hint-row">No live nodes (open the Atlas in-game, then Refresh).</div>'; return; }
+  if(list.length===0){ $('#atlasList').innerHTML='<div class="hint-row">' + (zh ? '暂无节点，请打开异界地图后刷新。' : 'No live nodes (open the Atlas in-game, then Refresh).') + '</div>'; return; }
   // Content nodes first (the interesting ones), then by tag count.
   list=list.slice().sort((a,b)=>((b.tags||[]).length)-((a.tags||[]).length));
   const head='<div class="arow ahead nrow"><span>Map</span><span>Content</span><span>Biome</span><span>Pos</span></div>';
@@ -1496,14 +1561,16 @@ function renderAtlasNodes(d, f){
     const sel=atlasSel.has(n.el)?' sel':'';
     const hot=((n.map&&atlasHl.has(n.map.toLowerCase()))||(n.tags||[]).some(t=>atlasHl.has(t.toLowerCase())));
     const val=(n.tags&&n.tags.length)?' val':'';
-    const content=(n.tags||[]).map(t=>'<span class="ntag tc">'+esc(t)+'</span>').join(' ')||'<span class="hint-row">—</span>';
+    const content=(n.tags||[]).map(t=>'<span class="ntag tc">'+esc(tr(t))+'</span>').join(' ')||'<span class="hint-row">—</span>';
     return '<div class="arow nrow'+val+sel+(hot?' sel':'')+'" data-el="'+esc(n.el)+'">'
-      +'<span title="'+esc(n.map||'')+'">'+esc(n.map||'—')+(n.visited?' <span class="ntag tv">✓</span>':'')+'</span>'
+      +'<span title="'+esc(n.map||'')+'">'+esc(tr(n.map||'—'))+(n.visited?' <span class="ntag tv">✓</span>':'')+'</span>'
       +'<span>'+content+'</span><span>'+esc(biomeName(n.biome))+'</span>'
       +'<span class="amono">('+n.x+','+n.y+')</span></div>';
   }).join('');
   $('#atlasList').innerHTML=head+body
-    +'<div class="hint-row" style="margin-top:10px"><b>Click a node row to highlight it in-game</b> (drives the overlay’s atlas highlight — use it to confirm positions / calibrate). Click again to deselect. Showing '+Math.min(list.length,1200)+' of '+list.length+' nodes.</div>';
+    +(zh ? `<div class="hint-row" style="margin-top:10px">点击节点可在游戏中高亮以校准位置，再次点击取消。当前显示 ${Math.min(list.length,1200)} / ${list.length} 个节点。</div>`
+    : '<div class="hint-row" style="margin-top:10px"><b>Click a node row to highlight it in-game</b> (drives the overlay’s atlas highlight — use it to confirm positions / calibrate). Click again to deselect. Showing '+Math.min(list.length,1200)+' of '+list.length+' nodes.</div>');
+  translateUI($('#atlasList'));
   $$('#atlasList .nrow[data-el]').forEach(row=>row.onclick=()=>{
     const el=row.dataset.el;
     if(atlasSel.has(el)) atlasSel.delete(el); else atlasSel.add(el);
@@ -1528,18 +1595,19 @@ function renderState(){
   $('#hpBar').style.width=hp+'%'; $('#mpBar').style.width=mp+'%'; $('#esBar').style.width=es+'%';
   $('#hpNum').textContent=hp.toFixed(0)+'%'; $('#mpNum').textContent=mp.toFixed(0)+'%'; $('#esNum').textContent=es.toFixed(0)+'%';
   const areaName=(s.areaName&&s.areaName!==s.areaCode)?s.areaName:'';
-  $('#kAreaName').textContent=areaName||s.areaCode||'—';
+  $('#kAreaName').textContent=tr(areaName)||s.areaCode||'—';
   $('#kArea').textContent=s.areaCode||'—';
   const act=s.areaAct||0;
-  $('#kAlvl').textContent=(act?'Act '+act+' · ':'')+(s.areaLevel?('lvl '+s.areaLevel):'—');
-  $('#kMap').textContent=s.mapVisible?'yes':'no';
-  $('#kFlask').textContent=(s.autoFlask?'on':'off')+(s.flask?' · '+s.flask:'');
-  const fs=$('#flaskState'); if(fs) fs.textContent=(s.autoFlask?'ON':'OFF')+(s.flask?' · '+s.flask:'');
+  $('#kAlvl').textContent=zh ? ((act?'第 '+act+' 章 · ':'')+(s.areaLevel?s.areaLevel+' 级':'—')) : (act?'Act '+act+' · ':'')+(s.areaLevel?('lvl '+s.areaLevel):'—');
+  $('#kMap').textContent=tr(s.mapVisible?'yes':'no');
+  const note=zh ? tr(s.flask||'').replace(/^(life|es|mana)@/,(_,k)=>tr(k)+' ') : s.flask;
+  $('#kFlask').textContent=tr(s.autoFlask?'on':'off')+(note?' · '+note:'');
+  const fs=$('#flaskState'); if(fs) fs.textContent=tr(s.autoFlask?'ON':'OFF')+(note?' · '+note:'');
   $('#cEnt').textContent=s.entityCount||0;
   $('#cPoi').textContent=s.poiCount||0;
   $('#cMon').textContent=(s.counts&&s.counts.Monster)||0;
   $('#cLm').textContent=s.landmarkCount||0;
-  $('#areaChip').innerHTML = (areaName||s.areaCode||'—') + ' <b>·</b> ' + (s.inGame?'in game':'town/menu');
+  $('#areaChip').innerHTML = esc(tr(areaName)||s.areaCode||'—') + ' <b>·</b> ' + tr(s.inGame?'in game':'town/menu');
 
   // Runeshape monoliths (from /state): each monolith's value-tier header (best ex · anchor · N holes)
   // with its priced reward rows. Sorted server-side by value; hidden when the area has none.
@@ -1550,11 +1618,11 @@ function renderState(){
     ml.innerHTML = monos.map(m=>{
       const tier = (m.bestEx||0)>=30 ? '#66e066' : (m.bestEx||0)>=18 ? '#e6c84d' : '#cfcfcf';
       const hdr = (m.bestEx>0?('<b style="color:'+tier+'">'+Math.round(m.bestEx)+' ex</b> · '):'')
-                + esc(m.anchor||'?') + ' · ' + (m.holes||0) + 'h' + (m.collected?' · <span style="opacity:.6">collected</span>':'');
+                + esc(tr(m.anchor||'?')) + ' · ' + (m.holes||0) + (zh?' 孔':'h') + (m.collected?' · <span style="opacity:.6">'+(zh?'已领取':'collected')+'</span>':'');
       const rows=(m.rewards||[]).filter(r=>r.ex>0).slice(0,6)
-        .map(r=>'<div style="display:flex;justify-content:space-between;gap:8px"><span>'+esc(r.name)+(r.count>1?(' ×'+r.count):'')+'</span><span style="opacity:.85">'+Math.round(r.ex)+' ex</span></div>').join('');
+        .map(r=>'<div style="display:flex;justify-content:space-between;gap:8px"><span title="'+esc(r.name)+'">'+esc(tr(r.name))+(r.count>1?(' ×'+r.count):'')+'</span><span style="opacity:.85">'+Math.round(r.ex)+' ex</span></div>').join('');
       return '<div style="margin:0 0 9px"><div style="margin-bottom:2px">'+hdr+'</div>'
-           + '<div style="font-size:12px;opacity:.9;padding-left:8px">'+(rows||'<span style="opacity:.6">no priced rewards</span>')+'</div></div>';
+           + '<div style="font-size:12px;opacity:.9;padding-left:8px">'+(rows||'<span style="opacity:.6">'+(zh?'暂无已估价的奖励':'no priced rewards')+'</span>')+'</div></div>';
     }).join('');
   } else { mc.hidden=true; ml.innerHTML=''; }
 
@@ -1562,7 +1630,8 @@ function renderState(){
   const zn=$('#zoneNotes');
   if(zone && (zone.notes||'').trim()){
     zn.hidden=false;
-    zn.innerHTML='<div class="zt">'+esc(zone.title||zone.name||'')+'</div>'+esc(zone.notes);
+    const notes=zh ? dictionary.notes[zone.code] || dictionary.notes['Act '+zone.act] || zone.notes : zone.notes;
+    zn.innerHTML='<div class="zt">'+esc(zh ? (zone.act?'第 '+zone.act+' 章 — ':'')+tr(zone.name||zone.code||'') : zone.title||zone.name||'')+'</div>'+esc(notes);
   } else { zn.hidden=true; }
 }
 
@@ -1572,7 +1641,7 @@ async function checkVersion(){
     const v=await getJSON('/api/version');
     if(v && v.updateAvailable){
       const b=$('#updateBanner'); if(!b) return;
-      const m=$('#updateMsg'); if(m) m.textContent=' — '+(v.latest||'')+' (you have v'+(v.current||'?')+')';
+      const m=$('#updateMsg'); if(m) m.textContent=zh ? ` — ${v.latest||''}（当前 v${v.current||'?'}）` : ' — '+(v.latest||'')+' (you have v'+(v.current||'?')+')';
       b.href=v.url||'#'; b.hidden=false; b.style.display='flex';
     }
   }catch(e){}
@@ -1580,6 +1649,9 @@ async function checkVersion(){
 
 wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireMono(); wireExchange();
 loadIcons().then(()=>{ loadSettings(); loadFilters(); }); // Rules is the default tab
+const previousTab=location.hash.slice(1);
+if(previousTab) history.replaceState(null,'',location.pathname+location.search);
+if(previousTab && previousTab!==activeTab) $$('.tab').find(tab=>tab.dataset.tab===previousTab)?.click();
 tick(); setInterval(tick, 1000);
 checkVersion();
 </script>

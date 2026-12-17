@@ -79,7 +79,8 @@ public static class AobScanner
         foreach (var mbi in proc.EnumerateRegions(proc.MainModuleBase, moduleEnd))
         {
             if (mbi.State != NativeMethods.MEM_COMMIT) continue;
-            if (mbi.Type != NativeMethods.MEM_IMAGE) continue;
+            // CN/ACE clients map their main module as MEM_MAPPED; international builds use MEM_IMAGE.
+            if (mbi.Type is not (NativeMethods.MEM_IMAGE or NativeMethods.MEM_MAPPED)) continue;
             if ((mbi.Protect & NativeMethods.PAGE_GUARD) != 0) continue;
 
             const uint execMask = NativeMethods.PAGE_EXECUTE
@@ -109,7 +110,7 @@ public static class AobScanner
         foreach (var mbi in proc.EnumerateRegions(proc.MainModuleBase, moduleEnd))
         {
             if (mbi.State != NativeMethods.MEM_COMMIT) continue;
-            if (mbi.Type != NativeMethods.MEM_IMAGE) continue;
+            if (mbi.Type is not (NativeMethods.MEM_IMAGE or NativeMethods.MEM_MAPPED)) continue;
             if ((mbi.Protect & NativeMethods.PAGE_GUARD) != 0) continue;
 
             const uint execMask = NativeMethods.PAGE_EXECUTE

@@ -132,7 +132,7 @@ public sealed class ApiServer : IDisposable
         switch (path)
         {
             case "/":
-                WriteHtml(ctx, DashboardHtml.Page);
+                WriteHtml(ctx, DashboardHtml.Page(_settings.Chinese));
                 break;
 
             case "/health":
@@ -151,6 +151,7 @@ public sealed class ApiServer : IDisposable
                     areaName = ZoneGuide.Shared.FriendlyName(s.AreaCode),
                     areaAct = ZoneGuide.Shared.Area(s.AreaCode)?.Act ?? 0,
                     mapVisible = s.MapVisible, zoom = s.Zoom,
+                    cornerMapVisible = s.CornerMapVisible, cornerMapZoom = s.CornerMapZoom,
                     hpPct = s.HpPct, manaPct = s.ManaPct, esPct = s.EsPct, autoFlask = s.AutoFlask, flask = s.FlaskNote,
                     player = new { x = s.Player.X, y = s.Player.Y },
                     entityCount = s.Entities.Count,
@@ -473,6 +474,7 @@ public sealed class ApiServer : IDisposable
     /// </summary>
     private object ReadSettings() => new
     {
+        language = _settings.Language,
         hideJunk = _settings.HideJunk,
         showPath = _settings.ShowPath,
         alwaysShowOverlay = _settings.AlwaysShowOverlay,
@@ -528,6 +530,10 @@ public sealed class ApiServer : IDisposable
         {
             switch (p.Name)
             {
+                case "language" when p.Value.ValueKind == JsonValueKind.String && p.Value.GetString() is "zh-CN" or "en":
+                    _settings.Language = p.Value.GetString()!;
+                    applied.Add(p.Name);
+                    break;
                 case "hideJunk" when TryBool(p.Value, out var b): _settings.HideJunk = b; applied.Add(p.Name); break;
                 case "showPath" when TryBool(p.Value, out var b): _settings.ShowPath = b; applied.Add(p.Name); break;
                 case "alwaysShowOverlay" when TryBool(p.Value, out var b): _settings.AlwaysShowOverlay = b; applied.Add(p.Name); break;
@@ -1059,7 +1065,11 @@ public sealed record RadarState(
     IReadOnlyList<ExchangeRow>? ExchangeOffered = null,
     IReadOnlyList<ExchangeRow>? ExchangeWanted = null,
     int ExchangeHaveQty = 0,
-    string ExchangeFillNote = "")
+    string ExchangeFillNote = "",
+    // Corner minimap (route-only radar): whether its panel is currently visible and the live
+    // MapUiElement zoom. Exposed for diagnostics; the large-map columns above remain unchanged.
+    bool CornerMapVisible = false,
+    float CornerMapZoom = 0)
 {
     public static readonly RadarState Empty =
         new(false, 0, 0, false, 0, System.Numerics.Vector2.Zero,

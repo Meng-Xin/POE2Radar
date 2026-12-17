@@ -12,6 +12,12 @@ sends keystrokes. Forked from a PoE1 framework, since rewritten around the live 
 **Stay external.** Memory access via `OpenProcess` + `ReadProcessMemory`. **Never** inject into the
 PoE2 process — no DLL injection, no function hooking, no packet manipulation.
 
+**CN/ACE exception (memory access).** On the WeGame/ACE-protected CN client,
+`OpenProcess(PROCESS_VM_READ)` is denied. `ProcessHandle` therefore falls back to an
+already-loaded `\\.\MiniDrv` kernel read device and uses `PROCESS_QUERY_LIMITED_INFORMATION`
+for VAD enumeration. `Start-POE2Radar-CN.cmd` plus `tools/cn_bootstrap.py` prepare/clean the
+helper; no code is injected into the game process and no game hooks/PTE writes are used.
+
 **Input/automation (opt-in).** The overlay may send keystrokes via `SendInput`
 (`Input/SendInputNative`) for auto-flask only. Rules: foreground-gated (only when PoE2 is focused),
 in-game-gated, per-action cooldowns, master kill-switch hotkey (F8). Keep automation minimal and
@@ -138,8 +144,13 @@ is rescaled by liveZoom/calibZoom each frame. See `resources/atlas-research-note
   Children `+0x10` (both UNCHANGED), but **everything after Children shifted -0x18** in the 2026-09-05
   league patch: Flags `+0x168` (visible = bit `0x0B`), RelativePos `+0x100`, LocalScaleMul `+0x118`,
   SizeW/H `+0x270`/`+0x274`, Text `+0x378`. MapUiElement Shift `+0x350`, DefaultShift `+0x358`
-  (= (0,-20)), Zoom `+0x390`. Re-pin the visibility bit with `--map-watch` (toggle-diff) rather than by
+  (= (0,-20) for the large map), Zoom `+0x394`. Re-pin the visibility bit with `--map-watch` (toggle-diff) rather than by
   eye: the map elements are the only ones whose DefaultShift is exactly (0,-20).
+  The corner map is another instance of the **same MapUiElement class** (same vtable), but its
+  DefaultShift is `(0,0)`; `Poe2Live` discovers large-map elements by the `(0,-20)` signature and then
+  finds corners by that vtable. Its player-centred projection uses the UI rect centre (from
+  `TryUiElementRect`) + Shift + DefaultShift; the overlay draws only the selected A* guidance route
+  clipped to that panel.
 - Inventory (✓ live, Research `--inventory`): `AreaInstance +0x5B0` → ServerData → `+0x48` PlayerServerData
   vec `[0]` → ServerDataStructure → `+0x320` PlayerInventories vec (InventoryArrayStruct stride `0x18`:
   `+0x00` id, `+0x08` → InventoryStruct, `+0x10` = ptr−0x10 fingerprint). ServerData `+0x2160` =
@@ -150,6 +161,13 @@ is rescaled by liveZoom/calibZoom each frame. See `resources/atlas-research-note
   `+0x00`, Slot `+0x08`. Item = Entity; Mods rarity `+0x94`/identified `+0x90`, affix vecs Implicit `+0xA0`/
   Explicit `+0xB8`/Enchant `+0xD0` (ModArrayStruct stride `0x40`, `+0x28` → Mods.dat row → first qword →
   UTF-16 internal mod id); Stack count `+0x18`; RenderItem art `+0x28`.
+- **CN (WeGame/ACE) layout (✓ live 2026-12-17, client 1.0.0.130):** main module pages are
+  `MEM_MAPPED` (not `MEM_IMAGE`), so AOB scans accept both. Same GameState/InGameState chain,
+  `InGameState.AreaInstanceData=0x290`, AreaInfo `+0xA8`, entity/component, terrain internals and
+  UI-map offsets. The AreaInstance block from `ServerData` onward is +0x18:
+  ServerData `0x5E0`, LocalPlayers `0x5E8`, AwakeEntities `0x768`, SleepingEntities `0x778`,
+  InstanceSequence `0x8F8`, TerrainMetadata `0x958`. `GameLayout` switches these by client path
+  (or `--cn`). `ProcessHandle` falls back to `\\.\MiniDrv` for reads when OpenProcess is denied.
 - **Still TBD:** camera world→screen matrix (for world-space nameplates). (Area Name is solved — see
   AreaInfo `+0x08` above.)
 

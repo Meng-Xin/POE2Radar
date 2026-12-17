@@ -8,8 +8,8 @@ public sealed partial class Poe2Live
     private long _retryTerrainAt;
     private long _retryAwakeAt;
     private long _retryMapRootsAt;
-    public int TerrainOffset { get; private set; } = Poe2.AreaInstance.TerrainMetadata;
-    public int AwakeOffset { get; private set; } = Poe2.AreaInstance.AwakeEntities;
+    public int TerrainOffset { get; private set; } = GameLayout.AreaTerrainMetadata;
+    public int AwakeOffset { get; private set; } = GameLayout.AreaAwakeEntities;
     public int MapRootOffset { get; private set; } = Poe2.InGameState.UiRoot;
 
     private int ResolveTerrainOffset(nint area)
@@ -17,7 +17,7 @@ public sealed partial class Poe2Live
         if (_terrainLayoutArea != area)
         {
             _terrainLayoutArea = area;
-            TerrainOffset = Poe2.AreaInstance.TerrainMetadata;
+            TerrainOffset = GameLayout.AreaTerrainMetadata;
             _retryTerrainAt = 0;
         }
         var now = Environment.TickCount64;
@@ -63,7 +63,7 @@ public sealed partial class Poe2Live
         {
             _awakeLayoutArea = area;
             _awakeLayoutPlayer = player;
-            AwakeOffset = Poe2.AreaInstance.AwakeEntities;
+            AwakeOffset = GameLayout.AreaAwakeEntities;
             _retryAwakeAt = 0;
         }
         var now = Environment.TickCount64;

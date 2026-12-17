@@ -3,6 +3,7 @@ using System.Numerics;
 using POE2Radar.Core.Game;
 using POE2Radar.Core.Pathfinding;
 using POE2Radar.Overlay.Config;
+using Vortice;
 using Vortice.Direct2D1;
 using Vortice.DirectWrite;
 using Vortice.Mathematics;
@@ -70,11 +71,40 @@ public sealed class OverlayRenderer : IDisposable
     private IDWriteTextFormat? _tf;
     private bool _ready;
 
-    public OverlayRenderer(OverlayWindow window) { _window = window; }
+    private readonly RadarSettings _settings;
+    private bool Chinese => _settings.Chinese;
+    private string Local(string label) => Chinese ? UiText.GameLabel(label) : label;
+
+    public OverlayRenderer(OverlayWindow window, RadarSettings? settings = null)
+    {
+        _window = window;
+        _settings = settings ?? new RadarSettings();
+    }
+
+    // The 12-DIP font uses full-width glyphs for CJK and narrower ones for ASCII.
+    private static float LabelWidth(string text)
+    {
+        float width = 0;
+        foreach (var ch in text) width += ch >= 0x2E80 ? 12f : 7f;
+        return width;
+    }
+
+    private bool _fontChinese;
+    private void CreateFont()
+    {
+        _fontChinese = Chinese;
+        _tf?.Dispose();
+        _tf = _window.DWriteFactory.CreateTextFormat(_fontChinese ? "Microsoft YaHei UI" : "Consolas",
+            null, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 12f, _fontChinese ? "zh-cn" : "en-us");
+    }
 
     private void EnsureResources()
     {
-        if (_ready) return;
+        if (_ready)
+        {
+            if (_fontChinese != Chinese) CreateFont();
+            return;
+        }
         var rt = _window.RenderTarget;
         _bPlayer   = rt.CreateSolidColorBrush(ColPlayer);
         _bOther    = rt.CreateSolidColorBrush(ColOther);
@@ -83,7 +113,7 @@ public sealed class OverlayRenderer : IDisposable
         _bLandmark = rt.CreateSolidColorBrush(ColLandmark);
         _bPath     = rt.CreateSolidColorBrush(PathPalette[0]);
         _bStyle    = rt.CreateSolidColorBrush(ColText);
-        _tf = _window.DWriteFactory.CreateTextFormat("Consolas", null, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 12f, "en-us");
+        CreateFont();
         _atlasIcons = new AtlasIconCache();   // decode embedded atlas content PNGs once (#5)
         _ready = true;
     }
@@ -116,6 +146,9 @@ public sealed class OverlayRenderer : IDisposable
                     DrawMap(rt, ctx);                      // terrain + dots + on-map path polylines
                 else
                     DrawPathsWorld(rt, ctx);               // ground waypoints + lines when the map is closed
+
+                if (ctx.CornerMap.IsVisible)
+                    DrawCornerMapPaths(rt, ctx);           // guidance route only on the corner map
 
                 // The navigation-menu widget is ALWAYS interactive in-game (map open or not). It
                 // (re)builds _legendRowRects, so it must run last; nothing else touches those rects now.
@@ -346,7 +379,7 @@ public sealed class OverlayRenderer : IDisposable
                 // atlas art. Width is estimated from the label length (Direct2D layout measuring is heavier
                 // than it's worth here); the chip sits just right of the ring.
                 float lx = sx + 24f, ly = sy - 9f;
-                float lw = label.Length * 7.0f + 8f;
+                float lw = LabelWidth(label) + 8f;
                 rt.FillRectangle(new Vortice.RawRectF(lx - 4f, ly - 1f, lx + lw, ly + 17f), _bPanel!);
                 rt.DrawText(label, _tf!, new Rect(lx, ly, lx + lw + 40f, ly + 18f), _bText!, DrawTextOptions.Clip);
             }
@@ -462,9 +495,9 @@ public sealed class OverlayRenderer : IDisposable
         {
             // Pull the label fully on-screen (inset from the arrow toward centre) and back it with a chip so
             // it stays readable over the map art and doesn't clip off the edge like the bare text did.
-            float lw = label.Length * 7.0f + 8f;
+            float lw = LabelWidth(label) + 8f;
             float lx = ex - ux * 30f - lw * 0.5f, ly = ey - uy * 22f - 9f;
-            lx = Math.Clamp(lx, 2f, W - lw - 2f);
+            lx = Math.Clamp(lx, 2f, Math.Max(2f, W - lw - 2f));
             ly = Math.Clamp(ly, 2f, H - 20f);
             rt.FillRectangle(new Vortice.RawRectF(lx - 3f, ly - 1f, lx + lw, ly + 17f), _bPanel!);
             rt.DrawText(label, _tf!, new Rect(lx, ly, lx + lw + 40f, ly + 18f), _bText!, DrawTextOptions.Clip);
@@ -539,8 +572,10 @@ public sealed class OverlayRenderer : IDisposable
             {
                 // UNIDENTIFIED unique: two stacked lines — resolved NAME over VALUE — on a backing panel
                 // (the game hides the unID name, so we reveal it). Border when high-value.
-                var text = $"{it.Name}\n{it.Value}";
-                var halfW = MathF.Max(48f, 4.5f * MathF.Max(it.Name.Length, it.Value.Length + 3));
+                var name = Local(it.Name);
+                var text = $"{name}\n{it.Value}";
+                var nameWidth = MathF.Max(LabelWidth(name) + 12f, name.Length * 9f);
+                var halfW = MathF.Max(48f, 0.5f * MathF.Max(nameWidth, LabelWidth(it.Value) + 24f));
                 const float halfH = 19f;
                 var panel = new Vortice.RawRectF(sx - halfW, sy - halfH, sx + halfW, sy + halfH);
                 rt.FillRectangle(panel, _bPanel!);
@@ -680,7 +715,7 @@ public sealed class OverlayRenderer : IDisposable
             rt.DrawEllipse(new Ellipse(p, 9f, 9f), _bStyle, 2.4f);          // value-coloured ring
             rt.DrawText(m.Holes.ToString(), _tf!,                           // N badge (white) inside the ring
                 new Rect(p.X - 4f, p.Y - 8f, p.X + 10f, p.Y + 8f), _bText!, DrawTextOptions.Clip);
-            var label = m.BestEx > 0 ? $"{m.BestEx:F0}ex · {m.BestName}" : $"{m.AnchorName} {m.Holes}h";
+            var label = m.BestEx > 0 ? $"{m.BestEx:F0}ex · {Local(m.BestName)}" : $"{Local(m.AnchorName)} {m.Holes}{(Chinese ? "孔" : "h")}";
             rt.DrawText(label, _tf!, new Rect(p.X + 13f, p.Y - 8f, p.X + 340f, p.Y + 9f), _bStyle, DrawTextOptions.Clip);
         }
     }
@@ -705,7 +740,7 @@ public sealed class OverlayRenderer : IDisposable
             // Collapsed: just the clickable header bar, keeping the count visible for quick reference.
             float ch = pad * 2f + titleH;
             rt.FillRectangle(new Vortice.RawRectF(x, y, x + w, y + ch), _bPanel!);
-            rt.DrawText($"{caret}Monoliths ({monos.Count})", _tf!, new Rect(x + pad, y + pad, x + w - pad, y + pad + titleH), _bText!, DrawTextOptions.Clip);
+            rt.DrawText(Chinese ? $"{caret}符文石碑 ({monos.Count})" : $"{caret}Monoliths ({monos.Count})", _tf!, new Rect(x + pad, y + pad, x + w - pad, y + pad + titleH), _bText!, DrawTextOptions.Clip);
             _legendRowRects.Add((new Vortice.RawRectF(x, y, x + w, y + ch), "mono-collapse"));
             return;
         }
@@ -721,20 +756,20 @@ public sealed class OverlayRenderer : IDisposable
         rt.FillRectangle(new Vortice.RawRectF(x, y, x + w, y + h), _bPanel!);
 
         float cy = y + pad;
-        rt.DrawText($"{caret}Monoliths ({monos.Count})", _tf!, new Rect(x + pad, cy, x + w - pad, cy + titleH), _bText!, DrawTextOptions.Clip);
+        rt.DrawText(Chinese ? $"{caret}符文石碑 ({monos.Count})" : $"{caret}Monoliths ({monos.Count})", _tf!, new Rect(x + pad, cy, x + w - pad, cy + titleH), _bText!, DrawTextOptions.Clip);
         _legendRowRects.Add((new Vortice.RawRectF(x, cy, x + w, cy + titleH), "mono-collapse"));
         cy += titleH;
         foreach (var m in list)
         {
             _bStyle!.Color = ColorFromU(m.Color);
-            var hdr = m.BestEx > 0 ? $"{m.BestEx:F0}ex · {m.AnchorName} {m.Holes}h" : $"{m.AnchorName} {m.Holes}h";
+            var hdr = m.BestEx > 0 ? $"{m.BestEx:F0}ex · {Local(m.AnchorName)} {m.Holes}{(Chinese ? "孔" : "h")}" : $"{Local(m.AnchorName)} {m.Holes}{(Chinese ? "孔" : "h")}";
             rt.DrawText(hdr, _tf!, new Rect(x + pad, cy, x + w - pad, cy + headH), _bStyle, DrawTextOptions.Clip);
             cy += headH;
             var shown = 0;
             foreach (var r in m.Rewards)
             {
                 if (r.Ex <= 0 || shown >= 3) continue;
-                rt.DrawText($"  {r.Ex,4:F0}  {r.Name}", _tf!, new Rect(x + pad, cy, x + w - pad, cy + lineH), _bText!, DrawTextOptions.Clip);
+                rt.DrawText($"  {r.Ex,4:F0}  {Local(r.Name)}", _tf!, new Rect(x + pad, cy, x + w - pad, cy + lineH), _bText!, DrawTextOptions.Clip);
                 cy += lineH; shown++;
             }
         }
@@ -779,7 +814,7 @@ public sealed class OverlayRenderer : IDisposable
             _bStyle!.Color = ColExchangeGold;
             rt.FillRectangle(new Vortice.RawRectF(tx, anchorY + tabH - 2f, tx + tabW, anchorY + tabH), _bStyle);  // gold underline
             _bStyle.Color = ColExchangeFill;
-            rt.DrawText("+ Sell Guide", _tf!, new Rect(tx + 7f, anchorY + 2f, tx + tabW - 4f, anchorY + tabH), _bStyle, DrawTextOptions.Clip);
+            rt.DrawText(Chinese ? "+ 出售指南" : "+ Sell Guide", _tf!, new Rect(tx + 7f, anchorY + 2f, tx + tabW - 4f, anchorY + tabH), _bStyle, DrawTextOptions.Clip);
             _legendRowRects.Add((tab, "exchange-collapse"));
             return;
         }
@@ -805,7 +840,7 @@ public sealed class OverlayRenderer : IDisposable
         _legendRowRects.Add((new Vortice.RawRectF(bx - 3f, y + 2f, x + w, y + 19f), "exchange-collapse"));
 
         // Title + Kalguur-gold accent rule (the signature PoE touch); leave room for the X.
-        rt.DrawText("Currency Exchange", _tf!, new Rect(lx, cy, bx - 4f, cy + titleH), _bText!, DrawTextOptions.Clip);
+        rt.DrawText(Chinese ? "通货兑换" : "Currency Exchange", _tf!, new Rect(lx, cy, bx - 4f, cy + titleH), _bText!, DrawTextOptions.Clip);
         cy += titleH;
         _bStyle.Color = ColExchangeGold;
         rt.FillRectangle(new Vortice.RawRectF(lx, cy + 1f, rx, cy + 2.5f), _bStyle);
@@ -817,9 +852,9 @@ public sealed class OverlayRenderer : IDisposable
         if (buy.Count > 0 && buy[0].Ratio > 0 && top.Ratio > 0)
         {
             var spreadPct = Math.Abs(top.Ratio - buy[0].Ratio) / Math.Min(top.Ratio, buy[0].Ratio) * 100.0;
-            sub = $"buy @ {top.Ratio:0.##}:1  ·  bid {buy[0].Ratio:0.##}:1  ·  spread {spreadPct:0.#}%";
+            sub = Chinese ? $"买入 {top.Ratio:0.##}:1 · 出价 {buy[0].Ratio:0.##}:1 · 价差 {spreadPct:0.#}%" : $"buy @ {top.Ratio:0.##}:1  ·  bid {buy[0].Ratio:0.##}:1  ·  spread {spreadPct:0.#}%";
         }
-        else sub = $"buy @ {top.Ratio:0.##}:1";
+        else sub = Chinese ? $"买入 {top.Ratio:0.##}:1" : $"buy @ {top.Ratio:0.##}:1";
         rt.DrawText(sub, _tf!, new Rect(lx, cy, rx, cy + subH), _bStyle, DrawTextOptions.Clip);
         cy += subH;
 
@@ -835,8 +870,8 @@ public sealed class OverlayRenderer : IDisposable
         // Depth ladder header + bars (the signature). ratio | bar∝volume | cumulative.
         cy += sepH;
         _bStyle.Color = ColExchangeDim;
-        rt.DrawText("rate", _tf!, new Rect(lx, cy, lx + 52f, cy + headH), _bStyle, DrawTextOptions.Clip);
-        rt.DrawText("depth →", _tf!, new Rect(rx - 96f, cy, rx, cy + headH), _bStyle, DrawTextOptions.Clip);
+        rt.DrawText(Chinese ? "比率" : "rate", _tf!, new Rect(lx, cy, lx + 52f, cy + headH), _bStyle, DrawTextOptions.Clip);
+        rt.DrawText(Chinese ? "深度 →" : "depth →", _tf!, new Rect(rx - 96f, cy, rx, cy + headH), _bStyle, DrawTextOptions.Clip);
         cy += headH;
 
         const float ratioW = 52f, cumW = 52f, barGap = 6f;
@@ -1036,7 +1071,7 @@ public sealed class OverlayRenderer : IDisposable
             _bStyle!.Color = ParseColor(rule.Color, rule.Opacity);
             DrawIcon(rt, rule.Shape, p, rule.Size, _bStyle, filled: true);
             if (!string.IsNullOrEmpty(rule.Label))
-                rt.DrawText(rule.Label, _tf!, new Rect(p.X + 7, p.Y - 7, p.X + 240, p.Y + 9), _bStyle, DrawTextOptions.Clip);
+                rt.DrawText(Local(rule.Label), _tf!, new Rect(p.X + 7, p.Y - 7, p.X + 240, p.Y + 9), _bStyle, DrawTextOptions.Clip);
         }
 
         // Static tile landmarks (boss arena, treasure, …). Each is styled by its matching "Tile"
@@ -1062,7 +1097,7 @@ public sealed class OverlayRenderer : IDisposable
                 // Rule label wins; else curated friendly label (if enabled); else the derived name.
                 var label = tr?.Label is { Length: > 0 } rl ? rl
                           : (ctx.UseCuratedLandmarks && lm.CuratedName is { } c ? c : lm.Name);
-                rt.DrawText(label, _tf!, new Rect(p.X + 7, p.Y - 7, p.X + 240, p.Y + 9), _bStyle, DrawTextOptions.Clip);
+                rt.DrawText(Local(label), _tf!, new Rect(p.X + 7, p.Y - 7, p.X + 240, p.Y + 9), _bStyle, DrawTextOptions.Clip);
             }
         }
 
@@ -1077,6 +1112,30 @@ public sealed class OverlayRenderer : IDisposable
         // Player blip on top (toggleable — some prefer no self-marker).
         if (ctx.ShowPlayerBlip)
             rt.FillEllipse(new Ellipse(center, 5f, 5f), _bPlayer!);
+    }
+
+    /// <summary>
+    /// Corner/minimap radar: draw ONLY the selected target(s)' smoothed guidance route, projected
+    /// with the same isometric grid→screen transform as the big map. The route is clipped to the
+    /// live corner-map panel; terrain, entities, labels, landmarks and player blip are intentionally
+    /// left off the minimap (the big map keeps the full radar).
+    /// </summary>
+    private void DrawCornerMapPaths(ID2D1RenderTarget rt, RenderContext ctx)
+    {
+        if (ctx.SelectedPaths.Count == 0) return;
+        var cm = ctx.CornerMap;
+        var center = new NumVec2(cm.CenterX, cm.CenterY);
+        var scale = cm.Zoom * (ctx.WindowHeight / 677f) * ctx.ScaleMul;
+        var clip = new RawRectF(cm.Left, cm.Top, cm.Left + cm.Width, cm.Top + cm.Height);
+        rt.PushAxisAlignedClip(clip, AntialiasMode.Aliased);
+        try
+        {
+            DrawPaths(rt, ctx, ctx.PlayerGrid, center, scale);
+        }
+        finally
+        {
+            rt.PopAxisAlignedClip();
+        }
     }
 
     /// <summary>
@@ -1163,9 +1222,13 @@ public sealed class OverlayRenderer : IDisposable
 
         // Four corner buttons after the chip. The one matching the current corner is highlighted.
         var bx = chipRect.Right + 6f;
-        foreach (var (label, c) in NavCorners)
+        foreach (var (original, c) in NavCorners)
         {
-            var bw = label.Length * 7.3f + 4f;
+            var label = Chinese ? c switch
+            {
+                "TopLeft" => "左上", "TopRight" => "右上", "BottomLeft" => "左下", _ => "右下"
+            } : original;
+            var bw = LabelWidth(label) + 4f;
             var bRect = new Vortice.RawRectF(bx, headerY, bx + bw, headerY + NavHeaderH - 2f);
             var sel = c == corner;
             rt.DrawText(label, _tf!, new Rect(bRect.Left, headerY + 2f, bRect.Right + 6f, headerY + NavHeaderH),
@@ -1201,7 +1264,7 @@ public sealed class OverlayRenderer : IDisposable
             // Selected rows get a "> " marker + the highlight color. Entity POIs get a "*" prefix so
             // they're distinguishable from tile landmarks at a glance. Name is already prettified/curated.
             var prefix = row.IsSelected ? "> " : (row.Target.IsEntity ? "* " : "  ");
-            var text = prefix + row.Target.Name;
+            var text = prefix + Local(row.Target.Name);
             var textBrush = row.IsSelected ? _bPlayer! : (row.Target.IsEntity ? _bLandmark! : _bText!);
             rt.DrawText(text, _tf!, new Rect(left + NavPad + NavSwatch + 5f, y, left + panelW - 4f, y + NavRowH), textBrush, DrawTextOptions.Clip);
             y += NavRowH;

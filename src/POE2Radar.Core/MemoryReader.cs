@@ -168,20 +168,15 @@ public sealed class MemoryReader
     private unsafe bool TryRead(nint address, void* buffer, nuint size, out nuint bytesRead)
     {
         bytesRead = 0;
-        if (_process.Handle == 0)
-        {
-            Interlocked.Increment(ref _failedReads);
-            return false;
-        }
         if (address == 0 || size == 0)
         {
             Interlocked.Increment(ref _failedReads);
             return false;
         }
 
-        var status = NativeMethods.NtReadVirtualMemory(_process.Handle, address, buffer, size, out bytesRead);
+        var ok = _process.TryReadMemory(address, buffer, size, out bytesRead);
         Interlocked.Increment(ref _readCount);
-        if (status == 0 && bytesRead == size)
+        if (ok)
         {
             Interlocked.Add(ref _readBytes, (long)bytesRead);
             return true;

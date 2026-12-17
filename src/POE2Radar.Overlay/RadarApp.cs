@@ -276,15 +276,15 @@ public sealed class RadarApp : IDisposable
 
     public void RequestShutdown() => _shutdown = true;
 
-    public RadarApp(ProcessHandle process, MemoryReader reader, nint gameStateSlot, bool inputEnabled = true)
+    public RadarApp(ProcessHandle process, MemoryReader reader, nint gameStateSlot, bool inputEnabled = true, RadarSettings? settings = null)
     {
         _process = process;
         _reader = reader;
-        _settings = RadarSettings.Load();
+        _settings = settings ?? RadarSettings.Load();
         _inputEnabled = inputEnabled;
         _autoFlask = inputEnabled && _settings.AutoFlaskEnabled;
-        Console.WriteLine($"Settings: {RadarSettings.FilePath}");
-        Console.WriteLine($"Entity names: {EntityNameResolver.Shared.Count} mappings; zones: {ZoneGuide.Shared.Count}");
+        Console.WriteLine(_settings.Chinese ? $"配置文件：{RadarSettings.FilePath}" : $"Settings: {RadarSettings.FilePath}");
+        Console.WriteLine(_settings.Chinese ? $"实体名称：{EntityNameResolver.Shared.Count} 条；区域：{ZoneGuide.Shared.Count} 个" : $"Entity names: {EntityNameResolver.Shared.Count} mappings; zones: {ZoneGuide.Shared.Count}");
         _live = new Poe2Live(reader, gameStateSlot);
         // Independent reader stacks for the render + API threads (see the field declarations): each owns
         // its own MemoryReader/Poe2Live so the world walk, the render-frame reads, and the API tile scan
@@ -297,7 +297,7 @@ public sealed class RadarApp : IDisposable
         _runeforge = new Poe2Runeforge(reader);   // world-thread reader stack
         _exchange = new Poe2CurrencyExchange(reader); // world-thread reader stack (same as _runeforge)
         _window = OverlayWindow.Create();
-        _renderer = new OverlayRenderer(_window);
+        _renderer = new OverlayRenderer(_window, _settings);
         // Clicking a legend row toggles that landmark in the path selection. Purely local UI — the
         // click lands on our own overlay window (never forwarded to the game). See UpdateClickThrough.
         _window.OnClientClick = OnOverlayClick;
@@ -318,7 +318,8 @@ public sealed class RadarApp : IDisposable
         {
             _displayRules.Replace(DisplayRules.BuildDefault(
                 _settings.Styles, _settings.ShowMonsters, _watched.All));
-            Console.WriteLine($"Display rules: seeded {_displayRules.Count} from legacy config (first run).");
+            Console.WriteLine(_settings.Chinese ? $"首次启动：从旧配置导入 {_displayRules.Count} 条显示规则。"
+                : $"Display rules: seeded {_displayRules.Count} from legacy config (first run).");
         }
         // One-time: fold any user landmark-tile patterns into Tile display rules (the unified system),
         // then clear the old config so it's retired and won't double-apply or re-migrate.
@@ -342,7 +343,8 @@ public sealed class RadarApp : IDisposable
             }
             if (added > 0) _displayRules.Replace(rules);
             foreach (var lp in _landmarkPatterns.All.ToList()) _landmarkPatterns.Remove(lp.Pattern);
-            Console.WriteLine($"Migrated {added} landmark-tile pattern(s) into Tile display rules.");
+            Console.WriteLine(_settings.Chinese ? $"已将 {added} 个地标匹配模式迁移到地块规则。"
+                : $"Migrated {added} landmark-tile pattern(s) into Tile display rules.");
         }
         // One-time: fold the old AutoNavPatterns list onto matching rules' Auto-path flag (a rule auto-
         // paths when one of its match terms overlaps a pattern), then retire the list. Preserves the
@@ -361,7 +363,8 @@ public sealed class RadarApp : IDisposable
             }
             if (changed) _displayRules.Replace(rules);
             _settings.AutoNavPatterns = new(); _settings.Save();
-            Console.WriteLine("Migrated auto-path patterns onto display rules' Auto-path flag.");
+            Console.WriteLine(_settings.Chinese ? "已将自动导航模式迁移到显示规则。"
+                : "Migrated auto-path patterns onto display rules' Auto-path flag.");
         }
         // One-time: seed a default rule that flags Abyss "Lightless" (Amanamu void) monsters — the
         // dangerous void-cloud mobs. Same idea as the community AmanamuVoidAlert plugin's PRIMARY detector:
@@ -386,7 +389,8 @@ public sealed class RadarApp : IDisposable
                 };
                 if (idx >= 0) rules.Insert(idx, abyssRule); else rules.Add(abyssRule);
                 _displayRules.Replace(rules);
-                Console.WriteLine("Display rules: seeded default Abyss Lightless (Void) monster rule.");
+                Console.WriteLine(_settings.Chinese ? "已添加默认的无光深渊（虚空）怪物规则。"
+                : "Display rules: seeded default Abyss Lightless (Void) monster rule.");
             }
             _settings.AbyssRuleSeeded = true; _settings.Save();
         }
@@ -405,7 +409,8 @@ public sealed class RadarApp : IDisposable
             if (added > 0)
             {
                 _displayRules.Replace(rules);
-                Console.WriteLine($"Display rules: seeded {added} built-in tracked-tile rule(s).");
+                Console.WriteLine(_settings.Chinese ? $"已添加 {added} 条内置地块追踪规则。"
+                : $"Display rules: seeded {added} built-in tracked-tile rule(s).");
             }
             _settings.BuiltInTileRulesSeeded = true; _settings.Save();
         }
@@ -446,7 +451,8 @@ public sealed class RadarApp : IDisposable
                 { r.Shape = m.to; changed++; }
             if (changed > 0) _displayRules.Replace(rules);
             _settings.IconDefaultsApplied = true; _settings.IconDefaultsApplied2 = true; _settings.Save();
-            Console.WriteLine($"Display rules: applied curated icon glyphs to {changed} stock rule(s).");
+            Console.WriteLine(_settings.Chinese ? $"已为 {changed} 条内置规则更新图标。"
+                : $"Display rules: applied curated icon glyphs to {changed} stock rule(s).");
         }
         // One-time cleanup: the legacy "watched" defaults were seeded as Diamond, (any)-category rules placed
         // BEFORE the mechanic rules, so they shadowed them (everything drew as a diamond) — and the bare
@@ -478,7 +484,8 @@ public sealed class RadarApp : IDisposable
                     r.Shape = ic;
             _displayRules.Replace(rules);
             _settings.RuleCleanupV1 = true; _settings.Save();
-            Console.WriteLine($"Display rules: cleanup removed {before - rules.Count} stale duplicate(s), gated mechanic rules, reskinned POIs.");
+            Console.WriteLine(_settings.Chinese ? $"已清理 {before - rules.Count} 条重复规则，并更新玩法规则和兴趣点图标。"
+                : $"Display rules: cleanup removed {before - rules.Count} stale duplicate(s), gated mechanic rules, reskinned POIs.");
         }
         // One-time: give the non-monster mechanic/special rules a default in-game LABEL where they had none,
         // so their marker shows text (Expedition/Ritual/Breach already had labels from the legacy watched set;
@@ -502,7 +509,8 @@ public sealed class RadarApp : IDisposable
                 if (string.IsNullOrEmpty(r.Label) && labelMap.TryGetValue(Norm(r.Name), out var lbl)) { r.Label = lbl; n++; }
             if (n > 0) _displayRules.Replace(rules);
             _settings.MechanicLabelsV1 = true; _settings.Save();
-            Console.WriteLine($"Display rules: added default labels to {n} non-monster rule(s).");
+            Console.WriteLine(_settings.Chinese ? $"已为 {n} 条非怪物规则添加默认标签。"
+                : $"Display rules: added default labels to {n} non-monster rule(s).");
         }
         // One-time: broaden the ground-item categories from the old 4 to the full high-value set (now that
         // non-uniques actually price + draw). Only replaces the EXACT old default, so a custom set is kept.
@@ -513,7 +521,8 @@ public sealed class RadarApp : IDisposable
             if (cur.Count == old.Count && cur.All(old.Contains))
             {
                 _settings.GroundItems.Categories = new GroundItemSettings().Categories; // the new broad default
-                Console.WriteLine("Ground items: broadened category set to the full high-value default.");
+                Console.WriteLine(_settings.Chinese ? "掉落物品已启用完整的默认高价值类别。"
+                : "Ground items: broadened category set to the full high-value default.");
             }
             _settings.GroundDefaultsV2 = true; _settings.Save();
         }
@@ -541,7 +550,8 @@ public sealed class RadarApp : IDisposable
                 { r.Size = m.to; n++; }
             if (n > 0) _displayRules.Replace(rules);
             _settings.IconSizesV1 = true; _settings.Save();
-            Console.WriteLine($"Display rules: bumped {n} monster icon size(s) for glyph legibility.");
+            Console.WriteLine(_settings.Chinese ? $"已调整 {n} 个怪物图标的大小。"
+                : $"Display rules: bumped {n} monster icon size(s) for glyph legibility.");
         }
         _displayRulesGen = _displayRules.Generation;
         // User-editable overlay on the baked curated landmark table (the "Landmarks" tab). Inject its
@@ -551,15 +561,17 @@ public sealed class RadarApp : IDisposable
         _landmarkStoreGen = _landmarkStore.Generation;
         _modCatalog = new ModCatalog(Path.Combine(ConfigDir, "known_mods.json"));
         _priceBook = new Pricing.PriceBook(Path.Combine(ConfigDir, "price_cache.json"), _settings.GroundItems.League);
-        Console.WriteLine($"Hidden entities: {_hidden.Count} pattern(s); display rules: {_displayRules.Count}; known mods: {_modCatalog.Count}");
+        Console.WriteLine(_settings.Chinese ? $"隐藏模式：{_hidden.Count} 条；显示规则：{_displayRules.Count} 条；已知词缀：{_modCatalog.Count} 个。"
+                : $"Hidden entities: {_hidden.Count} pattern(s); display rules: {_displayRules.Count}; known mods: {_modCatalog.Count}");
         _api = new ApiServer(() => _state, _settings, GetNavSelection, ToggleNavTarget, ClearNavSelection,
                              _hidden, _displayRules, _landmarkStore, CurrentTilePaths, () => _modCatalog.All, PricesJson, AtlasJson, SetAtlasSelection,
                              SetAtlasHighlight, VersionJson, _settings.ApiPort);
-        try { _api.Start(); Console.WriteLine($"API on http://localhost:{_settings.ApiPort} (dashboard at /)"); }
-        catch (Exception ex) { Console.Error.WriteLine($"API server disabled: {ex.Message}"); }
-        Console.WriteLine("Hotkeys: F6=add nearest path target  F7=clear path targets  "
+        try { _api.Start(); Console.WriteLine(_settings.Chinese ? $"控制面板：http://localhost:{_settings.ApiPort}" : $"API on http://localhost:{_settings.ApiPort} (dashboard at /)"); }
+        catch (Exception ex) { Console.Error.WriteLine(_settings.Chinese ? $"控制面板服务未启动：{ex.Message}"
+                : $"API server disabled: {ex.Message}"); }
+        Console.WriteLine(_settings.Chinese ? "快捷键：F6 添加最近目标  F7 清空目标  F8 自动喝药  F9 退出  F12 打开控制面板" : "Hotkeys: F6=add nearest path target  F7=clear path targets  "
                           + "F8=auto-flask  F9=quit  F12=open dashboard");
-        Console.WriteLine("         F10 (Atlas open) = inspect hovered tile (dumps map name + code + content"
+        Console.WriteLine(_settings.Chinese ? "打开异界地图后按 F10 查看地块并设置路线起点和终点，第三次按下重置。" : "         F10 (Atlas open) = inspect hovered tile (dumps map name + code + content"
                           + " to console for web-UI filters) and set route START->END (3rd press resets)");
         // Best-effort version check against GitHub (non-blocking; never fails startup).
         _ = Task.Run(async () =>
@@ -567,9 +579,12 @@ public sealed class RadarApp : IDisposable
             var u = await UpdateChecker.CheckAsync();
             _update = u;
             if (u.UpdateAvailable)
-                Console.WriteLine($"\n*** UPDATE AVAILABLE: {u.Latest} — you have v{u.Current}. Download: {u.Url} ***\n");
+                Console.WriteLine(_settings.Chinese ? $"\n发现新版本 {u.Latest}，当前版本 v{u.Current}。下载：{u.Url}\n"
+                : $"\n*** UPDATE AVAILABLE: {u.Latest} — you have v{u.Current}. Download: {u.Url} ***\n");
             else
-                Console.WriteLine($"POE2Radar v{u.Current}" + (u.Latest != null ? " (up to date)." : " (update check unavailable)."));
+                Console.WriteLine($"POE2Radar v{u.Current}" + (_settings.Chinese
+                    ? (u.Latest != null ? "（已是最新版本）" : "（无法检查更新）")
+                    : (u.Latest != null ? " (up to date)." : " (update check unavailable).")));
         });
     }
 
@@ -646,7 +661,8 @@ public sealed class RadarApp : IDisposable
                             if (clamped != _autoHz || !_autoHzLogged)
                             {
                                 _autoHz = clamped; _autoHzLogged = true;
-                                Console.WriteLine($"Auto FPS cap: {_autoHz} Hz (game monitor refresh).");
+                                Console.WriteLine(_settings.Chinese ? $"自动帧率上限：{_autoHz} Hz（游戏显示器刷新率）。"
+                : $"Auto FPS cap: {_autoHz} Hz (game monitor refresh).");
                             }
                         }
                     }
@@ -681,7 +697,8 @@ public sealed class RadarApp : IDisposable
                 else
                     PublishEmptyWorld();
             }
-            catch (Exception ex) { Console.Error.WriteLine($"World tick error: {ex.Message}"); }
+            catch (Exception ex) { Console.Error.WriteLine(_settings.Chinese ? $"更新游戏状态失败：{ex.Message}"
+                : $"World tick error: {ex.Message}"); }
             _worldMs = (float)sw.Elapsed.TotalMilliseconds;
             Thread.Sleep(Math.Max(1, budgetMs - (int)sw.ElapsedMilliseconds));
         }
@@ -814,7 +831,7 @@ public sealed class RadarApp : IDisposable
         {
             if (haveQty <= 0)
             {
-                fillNote = $"best @ {bestOfferedRatio:0.##}:1  ·  set 'I have' to size it";
+                fillNote = _settings.Chinese ? $"最优 {bestOfferedRatio:0.##}:1 · 请填写持有数量" : $"best @ {bestOfferedRatio:0.##}:1  ·  set 'I have' to size it";
             }
             else
             {
@@ -848,7 +865,9 @@ public sealed class RadarApp : IDisposable
                     }
                     var effRate = payForWhole / (double)whole;
                     var leftover = haveQty - payForWhole;
-                    fillNote = leftover > 0
+                    fillNote = _settings.Chinese
+                        ? $"支付 {payForWhole:N0} → 获得 {whole:N0}  @ {effRate:0.##}:1" + (leftover > 0 ? $" · 剩余 {leftover:N0}" : "")
+                        : leftover > 0
                         ? $"spend {payForWhole:N0} → get {whole:N0}  @ {effRate:0.##}:1  ·  {leftover:N0} left"
                         : $"spend {payForWhole:N0} → get {whole:N0}  @ {effRate:0.##}:1";
                 }
@@ -1080,6 +1099,7 @@ public sealed class RadarApp : IDisposable
         var player = NumVec2.Zero;
         POE2Radar.Core.Game.Vector3? playerWorld = null;   // live player feet (incl. Z) for the world-ground route anchor
         var map = default(Poe2Live.MapUi);
+        var cornerMap = default(Poe2Live.CornerMapUi);
         // Atlas routes/markers re-read per frame (positions from node elements) so they track pan at full FPS.
         NumVec2? atlasStart = null, atlasEnd = null, atlasCurrent = null;
         List<NumVec2>? atlasRoute = null;
@@ -1104,6 +1124,7 @@ public sealed class RadarApp : IDisposable
             player = _liveRender.PlayerGrid(localPlayer) ?? NumVec2.Zero;
             playerWorld = _liveRender.PlayerWorld(localPlayer);   // same Render read PlayerGrid uses; live each frame
             map = _liveRender.ReadMap(inGameState, areaInstance);
+            cornerMap = _liveRender.ReadCornerMap(inGameState, areaInstance, _window.Width, _window.Height);
             // Player name reads a StdWString (allocates a string) — read it only when the local-player
             // pointer changes (i.e. once per session), not every render frame.
             if (localPlayer != _charNameFor) { _charNameFor = localPlayer; _charName = _liveRender.PlayerName(localPlayer); }
@@ -1202,7 +1223,8 @@ public sealed class RadarApp : IDisposable
         _state = new RadarState(inGame, snap.AreaHash, snap.AreaLevel, map.IsVisible, map.Zoom, player,
             snap.Entities, snap.Landmarks, _hpPct, _manaPct, _esPct, _autoFlask, _flaskNote,
             snap.AreaCode, _charName, snap.CharLevel, _worldMs, _renderMs, mr.Markers, _fps,
-            ex.Open, ex.Summary, ex.Offered, ex.Wanted, ex.HaveQty, ex.FillNote);
+            ex.Open, ex.Summary, ex.Offered, ex.Wanted, ex.HaveQty, ex.FillNote,
+            cornerMap.IsVisible, cornerMap.Zoom);
 
         var realActive = _gameHwnd != 0 && GetForegroundWindow() == _gameHwnd;
         // "Always show" draws the overlay even when PoE2 isn't focused (for dashboard calibration).
@@ -1298,7 +1320,8 @@ public sealed class RadarApp : IDisposable
             ExchangeFillNote: ex.Open ? ex.FillNote : null,
             ExchangePanelX: ex.Open ? ex.PanelX : 0f,
             ExchangePanelY: ex.Open ? ex.PanelY : 0f,
-            ExchangeCollapsed: ex.Open && ex.Collapsed);
+            ExchangeCollapsed: ex.Open && ex.Collapsed,
+            CornerMap: cornerMap);
         // The overlay is only visible while PoE2 is foreground (Render draws nothing otherwise). Skip
         // the whole draw + UpdateLayeredWindow blit when unfocused — but render once on the focus-loss
         // transition so the last visible frame is cleared rather than left frozen on screen.
@@ -1747,10 +1770,10 @@ public sealed class RadarApp : IDisposable
             _nextToggleAt = DateTime.UtcNow.AddMilliseconds(300);
             _settings.AutoFlaskEnabled = _autoFlask;   // persist so the choice survives a restart
             _settings.Save();
-            Console.WriteLine($"\nAuto-flask: {(_autoFlask ? "ON" : "OFF")}");
+            Console.WriteLine(_settings.Chinese ? $"\n自动喝药：{(_autoFlask ? "开启" : "关闭")}" : $"\nAuto-flask: {(_autoFlask ? "ON" : "OFF")}");
         }
         // F9 quits the overlay (besides the tray-icon Exit).
-        if (Down(0x78)) { Console.WriteLine("\nF9 — exiting."); RequestShutdown(); }
+        if (Down(0x78)) { Console.WriteLine(_settings.Chinese ? "\nF9 — 正在退出。" : "\nF9 — exiting."); RequestShutdown(); }
 
         // F12 opens the web dashboard in the default browser — only while PoE2 is the foreground
         // window (debounced). Purely launches a browser; sends nothing to the game.
@@ -1793,7 +1816,8 @@ public sealed class RadarApp : IDisposable
     /// tooltip — that interfered with the point-to-point selection; the pick is just echoed to the console.)</summary>
     private void AtlasRoutePick()
     {
-        if (_inGameStateForApi == 0 || !GetCursorPos(out var pt)) { Console.WriteLine("\n[atlas route] not in game."); return; }
+        if (_inGameStateForApi == 0 || !GetCursorPos(out var pt)) { Console.WriteLine(_settings.Chinese ? "\n[异界路线] 尚未进入游戏。"
+                : "\n[atlas route] not in game."); return; }
         // Invert the shared projection: for screen = relPos × scale (offset/shear/persp = 0), relPos = screen/scale.
         var proj = AtlasProjection();
         double scaleX = Math.Abs(proj[0]) > 1e-6 ? proj[0] : 1, scaleY = Math.Abs(proj[4]) > 1e-6 ? proj[4] : 1;
@@ -1811,17 +1835,22 @@ public sealed class RadarApp : IDisposable
             double hw = (n.W > 1 ? n.W : 40) * 0.5, hh = (n.H > 1 ? n.H : 40) * 0.5; // tile half-extents (canvas units)
             if (Math.Abs(dx) <= hw && Math.Abs(dy) <= hh && d < bdIn) { bdIn = d; bestIn = n; } // cursor inside the tile box
         }
-        if ((bestIn ?? bestAny) is not { } b) { Console.WriteLine("\n[atlas route] no tile under cursor (is the Atlas open?)."); return; }
+        if ((bestIn ?? bestAny) is not { } b) { Console.WriteLine(_settings.Chinese ? "\n[异界路线] 鼠标下没有地块，请确认已打开异界地图。"
+                : "\n[atlas route] no tile under cursor (is the Atlas open?)."); return; }
 
         // Dump the hovered tile's full identity so the user can set web-UI filters even when the display
         // name is unusual: the REAL map name (WorldAreas +0x08), the raw internal code (never localized,
         // always a safe match key), the rolled content tags, biome and grid coord.
         var content = b.Tags.Count > 0 ? string.Join(", ", b.Tags) : "(none)";
-        Console.WriteLine($"\n[atlas tile] \"{b.MapName}\"  code={b.MapCode}  kind={b.Kind}  grid={b.Grid}  biome={b.Biome}");
+        Console.WriteLine(_settings.Chinese ? $"\n[异界地块] {UiText.GameLabel(b.MapName)}  代码={b.MapCode}  类别={UiText.GameLabel(b.Kind)}  坐标={b.Grid}  地貌={b.Biome}"
+                : $"\n[atlas tile] \"{b.MapName}\"  code={b.MapCode}  kind={b.Kind}  grid={b.Grid}  biome={b.Biome}");
         // Status cross-validation (improvement 1): deeper-model accessible/completed vs the element flag bits.
-        Console.WriteLine($"            accessible={b.Accessible} completed={b.Completed}  (elem flags=0x{b.Flags:X2}: unlocked={b.Unlocked} visited={b.Visited})");
-        Console.WriteLine($"             content: {content}");
-        Console.WriteLine($"             web-UI filters -> Map: \"{b.MapName}\"" + (b.Tags.Count > 0 ? $"   Content: {content}" : ""));
+        Console.WriteLine(_settings.Chinese ? $"            可进入={b.Accessible} 已完成={b.Completed}（标记=0x{b.Flags:X2}，已解锁={b.Unlocked} 已访问={b.Visited}）"
+                : $"            accessible={b.Accessible} completed={b.Completed}  (elem flags=0x{b.Flags:X2}: unlocked={b.Unlocked} visited={b.Visited})");
+        Console.WriteLine(_settings.Chinese ? $"            内容：{(b.Tags.Count == 0 ? "无" : string.Join("、", b.Tags.Select(UiText.GameLabel)))}"
+                : $"             content: {content}");
+        Console.WriteLine(_settings.Chinese ? $"            控制面板匹配原文：{b.MapName}  {(b.Tags.Count == 0 ? "" : content)}"
+                : $"             web-UI filters -> Map: \"{b.MapName}\"" + (b.Tags.Count > 0 ? $"   Content: {content}" : ""));
 
         // 1st press → set START · 2nd press → set END (route computed each tick) · 3rd → reset. The grids
         // are read by the world thread (UpdateAtlas/BuildAtlasRoute), so mutate them under _atlasLock —
@@ -1829,11 +1858,12 @@ public sealed class RadarApp : IDisposable
         string stage;
         lock (_atlasLock)
         {
-            if (_atlasStartGrid is null) { _atlasStartGrid = b.Grid; _atlasGoalGrid = null; stage = $"START = {b.Grid} '{b.MapName}'  (F10 another tile to set END)"; }
-            else if (_atlasGoalGrid is null) { _atlasGoalGrid = b.Grid; stage = $"END = {b.Grid} '{b.MapName}'  (routing from {_atlasStartGrid}; F10 again to reset)"; }
-            else { _atlasStartGrid = null; _atlasGoalGrid = null; stage = "route RESET (F10 a tile to set a new START)"; }
+            if (_atlasStartGrid is null) { _atlasStartGrid = b.Grid; _atlasGoalGrid = null; stage = _settings.Chinese ? $"起点：{b.Grid} {UiText.GameLabel(b.MapName)}（在另一地块按 F10 设置终点）" : $"START = {b.Grid} '{b.MapName}'  (F10 another tile to set END)"; }
+            else if (_atlasGoalGrid is null) { _atlasGoalGrid = b.Grid; stage = _settings.Chinese ? $"终点：{b.Grid} {UiText.GameLabel(b.MapName)}（起点 {_atlasStartGrid}，再次按 F10 重置）" : $"END = {b.Grid} '{b.MapName}'  (routing from {_atlasStartGrid}; F10 again to reset)"; }
+            else { _atlasStartGrid = null; _atlasGoalGrid = null; stage = _settings.Chinese ? "路线已重置，按 F10 设置新起点。" : "route RESET (F10 a tile to set a new START)"; }
         }
-        Console.WriteLine($"\n[atlas route] {stage}");
+        Console.WriteLine(_settings.Chinese ? $"\n[异界路线] {stage}"
+                : $"\n[atlas route] {stage}");
     }
 
     /// <summary>The atlas projection, derived LIVE from the game window height and live atlas zoom:
@@ -1956,7 +1986,8 @@ public sealed class RadarApp : IDisposable
         _selectedPaths = new List<SelectedPath>();
 
         if (count > 0)
-            Console.WriteLine($"\nNav: {(restored ? "restored" : "auto-selected")} {count} target(s) on zone change.");
+            Console.WriteLine(_settings.Chinese ? $"\n导航：切换区域后已{(restored ? "恢复" : "自动选中")} {count} 个目标。"
+                : $"\nNav: {(restored ? "restored" : "auto-selected")} {count} target(s) on zone change.");
     }
 
     /// <summary>
@@ -2049,7 +2080,8 @@ public sealed class RadarApp : IDisposable
             _selectedIds.Clear();
             _selectionCapWarned = false;
         }
-        if (!wasEmpty) Console.WriteLine("\nPath targets: cleared");
+        if (!wasEmpty) Console.WriteLine(_settings.Chinese ? "\n已清空导航目标。"
+                : "\nPath targets: cleared");
     }
 
     /// <summary>
@@ -2081,7 +2113,8 @@ public sealed class RadarApp : IDisposable
             {
                 if (!_selectionCapWarned)
                 {
-                    Console.WriteLine($"\nPath targets: selection full ({MaxSelectedTargets}); ignoring add.");
+                    Console.WriteLine(_settings.Chinese ? $"\n导航目标已达上限（{MaxSelectedTargets} 个），未添加。"
+                : $"\nPath targets: selection full ({MaxSelectedTargets}); ignoring add.");
                     _selectionCapWarned = true;
                 }
                 return; // over cap — ignore the add
@@ -2092,10 +2125,12 @@ public sealed class RadarApp : IDisposable
                 changed = true;
             }
 
-            labels = _selectedIds.Count == 0 ? "none" : string.Join(", ", _selectedIds.Select(TargetLabel));
+            labels = _selectedIds.Count == 0 ? (_settings.Chinese ? "无" : "none")
+                : string.Join(", ", _selectedIds.Select(TargetLabel).Select(name => _settings.Chinese ? UiText.GameLabel(name) : name));
         }
 
-        if (changed) Console.WriteLine($"\nPath targets: {labels}");
+        if (changed) Console.WriteLine(_settings.Chinese ? $"\n导航目标：{labels}"
+                : $"\nPath targets: {labels}");
     }
 
     /// <summary>Snapshot the current selection ids (under the lock) into a fresh list — the standard
@@ -2644,7 +2679,7 @@ public sealed class RadarApp : IDisposable
                 : (groupColor != null && !string.IsNullOrEmpty(n.MapName) && groupColor.TryGetValue(n.MapName, out var gc) ? gc : null);
             // Route to NAV tiles that aren't already done — independent of the ring/arrow toggles.
             if (isNav && !n.Completed) { trackedGrids.Add(n.Grid); gridColor[n.Grid] = color; }
-            marks.Add(new AtlasMark(n.X, n.Y, isTracked, n.HasContent, n.Visited, n.Unlocked, n.Biome, n.IconType, label, color, isArrow, isNav, n.Element, contentIcons, n.Visible));
+            marks.Add(new AtlasMark(n.X, n.Y, isTracked, n.HasContent, n.Visited, n.Unlocked, n.Biome, n.IconType, _settings.Chinese && label != null ? UiText.GameLabel(label) : label, color, isArrow, isNav, n.Element, contentIcons, n.Visible));
         }
 
         // ── Auto-routing (improvement 1): "you are here" + a route to each tracked tile ──────────────
@@ -2709,7 +2744,8 @@ public sealed class RadarApp : IDisposable
             if (_loggedRoute != (start, goal))
             {
                 _loggedRoute = (start, goal);
-                Console.WriteLine($"[atlas route] {start}→{goal}: {(path == null ? $"NO graph path (graph has {_atlas.GraphNodeCount} nodes; start in graph={_atlas.GraphHas(start)}, goal in graph={_atlas.GraphHas(goal)})" : $"{path.Count} hops")}");
+                Console.WriteLine(_settings.Chinese ? $"[异界路线] {start}→{goal}：{(path == null ? "未找到路线" : $"{path.Count} 步")}"
+                : $"[atlas route] {start}→{goal}: {(path == null ? $"NO graph path (graph has {_atlas.GraphNodeCount} nodes; start in graph={_atlas.GraphHas(start)}, goal in graph={_atlas.GraphHas(goal)})" : $"{path.Count} hops")}");
             }
         }
         else _loggedRoute = null;
@@ -2755,10 +2791,12 @@ public sealed class RadarApp : IDisposable
         var url = $"http://localhost:{_settings.ApiPort}/";
         try
         {
-            Console.WriteLine($"F12 — opening {url}");
+            Console.WriteLine(_settings.Chinese ? $"F12 — 正在打开 {url}"
+                : $"F12 — opening {url}");
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
         }
-        catch (Exception ex) { Console.Error.WriteLine($"Open dashboard failed: {ex.Message}"); }
+        catch (Exception ex) { Console.Error.WriteLine(_settings.Chinese ? $"打开控制面板失败：{ex.Message}"
+                : $"Open dashboard failed: {ex.Message}"); }
     }
 
     private static bool Down(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;

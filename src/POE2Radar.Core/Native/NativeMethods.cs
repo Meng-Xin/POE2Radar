@@ -26,6 +26,43 @@ internal static partial class NativeMethods
     [LibraryImport("ntdll.dll")]
     public static unsafe partial int NtReadVirtualMemory(nint hProcess, nint baseAddress, void* buffer, nuint size, out nuint bytesRead);
 
+    [LibraryImport("ntdll.dll")]
+    public static partial int NtQueryInformationProcess(
+        nint processHandle,
+        uint processInformationClass,
+        out ProcessBasicInformation processInformation,
+        uint processInformationLength,
+        out uint returnLength);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ProcessBasicInformation
+    {
+        public nint Reserved1;
+        public nint PebBaseAddress;
+        public nint Reserved2a;
+        public nint Reserved2b;
+        public nint UniqueProcessId;
+        public nint Reserved3;
+    }
+
+    [LibraryImport("kernel32.dll", SetLastError = true, EntryPoint = "CreateFileW", StringMarshalling = StringMarshalling.Utf16)]
+    public static partial nint CreateFileW(
+        string lpFileName, uint dwDesiredAccess, uint dwShareMode, nint lpSecurityAttributes,
+        uint dwCreationDisposition, uint dwFlagsAndAttributes, nint hTemplateFile);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static unsafe partial bool DeviceIoControl(
+        nint hDevice, uint dwIoControlCode,
+        void* lpInBuffer, uint nInBufferSize,
+        void* lpOutBuffer, uint nOutBufferSize,
+        out uint lpBytesReturned, nint lpOverlapped);
+
+    [LibraryImport("kernel32.dll", SetLastError = true, EntryPoint = "QueryFullProcessImageNameW", StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool QueryFullProcessImageNameW(
+        nint hProcess, uint dwFlags, [Out] char[] lpExeName, ref uint lpdwSize);
+
     [LibraryImport("psapi.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool EnumProcessModulesEx(nint hProcess, [Out] nint[]? lphModule, uint cb, out uint lpcbNeeded, uint dwFilterFlag);
